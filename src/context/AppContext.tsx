@@ -1,0 +1,176 @@
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { Repository } from '../database/repository';
+import { AppTheme, DarkTheme, LightTheme } from '../theme/tokens';
+import { ThemeMode, User, UserPreferences } from '../types/models';
+
+interface AppContextValue {
+  theme: AppTheme;
+  themeMode: ThemeMode;
+  setThemeMode: (mode: ThemeMode) => Promise<void>;
+  toggleTheme: () => Promise<void>;
+  user: User | null;
+  setUser: (u: User | null) => void;
+  refreshUser: () => Promise<void>;
+  preferences: UserPreferences;
+  updatePreference: <K extends keyof UserPreferences>(key: K, value: UserPreferences[K]) => Promise<void>;
+  unreadNotifCount: number;
+  bookmarkCount: number;
+  dataVersion: number;
+  bumpDataVersion: () => void;
+  bootReady: boolean;
+  logout: () => Promise<void>;
+}
+
+const defaultPrefs: UserPreferences = {
+  themeMode: 'light',
+  onboardingCompleted: false,
+  pushNotifications: true,
+  peerUpvotesNotif: true,
+  studyRemindersNotif: true,
+  offlineWifiOnly: false,
+  aiApiEndpoint: '',
+  aiApiKey: '',
+  aiModel: 'gpt-4o-mini',
+};
+
+const AppContext = createContext<AppContextValue>({
+  theme: LightTheme,
+  themeMode: 'light',
+  setThemeMode: async () => {},
+  toggleTheme: async () => {},
+  user: null,
+  setUser: () => {},
+  refreshUser: async () => {},
+  preferences: defaultPrefs,
+  updatePreference: async () => {},
+  unreadNotifCount: 0,
+  bookmarkCount: 0,
+  dataVersion: 0,
+  bumpDataVersion: () => {},
+  bootReady: false,
+  logout: async () => {},
+});
+
+export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [themeMode, setThemeModeState] = useState<ThemeMode>('light');
+  const [user, setUser] = useState<User | null>(null);
+  const [preferences, setPreferences] = useState<UserPreferences>(defaultPrefs);
+  const [unreadNotifCount, setUnreadNotifCount] = useState(0);
+  const [bookmarkCount, setBookmarkCount] = useState(0);
+  const [dataVersion, setDataVersion] = useState(0);
+  const [bootReady, setBootReady] = useState(false);
+
+  const loadBadges = useCallback(async (u: User | null) => {
+    if (!u) {
+      setUnreadNotifCount(0);
+      setBookmarkCount(0);
+      return;
+    }
+    try {
+      const [notifs, bms] = await Promise.all([
+        Repository.getNotifications(u.id),
+        Repository.getBookmarkedNotes(u.id),
+      ]);
+      setUnreadNotifCount(notifs.filter(n => !n.isRead).length);
+      setBookmarkCount(bms.length);
+    } catch {
+      // ignore badge errors
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        await Repository.init();
+        const [prefs, sessionUser] = await Promise.all([
+          Repository.getPreferences(),
+          Repository.getCurrentSessionUser(),
+        ]);
+        if (!active) return;
+        setPreferences(prefs);
+        setThemeModeState(prefs.themeMode);
+        setUser(sessionUser);
+        await loadBadges(sessionUser);
+      } finally {
+        if (active) setBootReady(true);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [loadBadges]);
+
+  useEffect(() => {
+    if (bootReady) {
+      loadBadges(user);
+    }
+  }, [user, dataVersion, bootReady, loadBadges]);
+
+  const setThemeMode = useCallback(async (mode: ThemeMode) => {
+    setThemeModeState(mode);
+    setPreferences(prev => ({ ...prev, themeMode: mode }));
+    await Repository.setPreference('themeMode', mode);
+  }, []);
+
+  const toggleTheme = useCallback(async () => {
+    const next: ThemeMode = themeMode === 'dark' ? 'light' : 'dark';
+    await setThemeMode(next);
+  }, [themeMode, setThemeMode]);
+
+  const updatePreference = useCallback(
+    async <K extends keyof UserPreferences>(key: K, value: UserPreferences[K]) => {
+      setPreferences(prev => ({ ...prev, [key]: value }));
+      if (key === 'themeMode') {
+        setThemeModeState(value as ThemeMode);
+      }
+      await Repository.setPreference(key, String(value));
+    },
+    []
+  );
+
+  const refreshUser = useCallback(async () => {
+    const current = await Repository.getCurrentSessionUser();
+    setUser(current);
+    setDataVersion(v => v + 1);
+  }, []);
+
+  const bumpDataVersion = useCallback(() => {
+    setDataVersion(v => v + 1);
+  }, []);
+
+  const logout = useCallback(async () => {
+    await Repository.logout();
+    setUser(null);
+    setUnreadNotifCount(0);
+    setBookmarkCount(0);
+  }, []);
+
+  const theme = themeMode === 'dark' ? DarkTheme : LightTheme;
+
+  return (
+    <AppContext.Provider
+      value={{
+        theme,
+        themeMode,
+        setThemeMode,
+        toggleTheme,
+        user,
+        setUser,
+        refreshUser,
+        preferences,
+        updatePreference,
+        unreadNotifCount,
+        bookmarkCount,
+        dataVersion,
+        bumpDataVersion,
+        bootReady,
+        logout,
+      }}>
+      {children}
+    </AppContext.Provider>
+  );
+};
+
+export const useApp = () => useContext(AppContext);
+export const useTheme = () => useContext(AppContext).theme;
