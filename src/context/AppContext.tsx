@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { Repository } from '../database/repository';
+import { isSupabaseConfigured, registerSupabaseAutoRefresh, supabase } from '../lib/supabase';
 import { AppTheme, DarkTheme, LightTheme } from '../theme/tokens';
 import { ThemeMode, User, UserPreferences } from '../types/models';
 
@@ -80,6 +81,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     let active = true;
+    registerSupabaseAutoRefresh();
     (async () => {
       try {
         await Repository.init();
@@ -96,8 +98,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (active) setBootReady(true);
       }
     })();
+
+    let unsubscribe: (() => void) | undefined;
+    if (isSupabaseConfigured) {
+      const { data } = supabase.auth.onAuthStateChange(async (event, session) => {
+        if (!active) return;
+        if (event === 'SIGNED_OUT' || !session) {
+          setUser(null);
+          setUnreadNotifCount(0);
+          setBookmarkCount(0);
+        } else if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
+          const current = await Repository.getCurrentSessionUser().catch(() => null);
+          if (active && current) {
+            setUser(current);
+            setDataVersion(v => v + 1);
+          }
+        }
+      });
+      unsubscribe = () => data.subscription.unsubscribe();
+    }
+
     return () => {
       active = false;
+      unsubscribe?.();
     };
   }, [loadBadges]);
 

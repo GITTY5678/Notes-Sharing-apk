@@ -15,6 +15,7 @@ import { Icon } from '../../components/Icons';
 import { Card, PrimaryButton, ScreenHeader, TextField } from '../../components/UI';
 import { useTheme } from '../../context/AppContext';
 import { Repository } from '../../database/repository';
+import { isSupabaseConfigured } from '../../lib/supabase';
 import { RootStackParamList } from '../../navigation/types';
 import { Radius, Spacing } from '../../theme/tokens';
 
@@ -40,10 +41,24 @@ export const ForgotPasswordScreen: React.FC<Props> = ({ navigation }) => {
     return () => clearInterval(t);
   }, [step, countdown]);
 
-  const handleRequestCode = () => {
+  const handleRequestCode = async () => {
     setError('');
     if (!email.includes('@')) {
       setError('Please enter your registered campus email.');
+      return;
+    }
+    if (isSupabaseConfigured) {
+      setLoading(true);
+      try {
+        await Repository.sendPasswordResetEmail(email);
+        setOtpInput('');
+        setCountdown(45);
+        setStep(2);
+      } catch (e: unknown) {
+        setError(e instanceof Error ? e.message : 'Unable to send reset email.');
+      } finally {
+        setLoading(false);
+      }
       return;
     }
     const code = String(Math.floor(100000 + Math.random() * 900000));
@@ -53,8 +68,24 @@ export const ForgotPasswordScreen: React.FC<Props> = ({ navigation }) => {
     setStep(2);
   };
 
-  const handleVerifyOtp = () => {
+  const handleVerifyOtp = async () => {
     setError('');
+    if (isSupabaseConfigured) {
+      if (otpInput.trim().length < 6) {
+        setError('Enter the 6-digit recovery code sent to your email.');
+        return;
+      }
+      setLoading(true);
+      try {
+        await Repository.verifyRecoveryOtp(email, otpInput);
+        setStep(3);
+      } catch (e: unknown) {
+        setError(e instanceof Error ? e.message : 'Invalid or expired verification code.');
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
     if (otpInput.trim() !== generatedOtp) {
       setError(`Invalid verification code. Enter the demo code ${generatedOtp}.`);
       return;
@@ -196,13 +227,14 @@ export const ForgotPasswordScreen: React.FC<Props> = ({ navigation }) => {
                 </TouchableOpacity>
               </View>
 
-              {/* Honest local/demo OTP display so user can complete flow offline */}
-              <View style={[styles.demoOtpBanner, { backgroundColor: theme.colors.warningSoft }]}>
-                <Icon name="sparkles" size={15} color={theme.colors.warning} />
-                <Text style={{ color: theme.colors.text, fontSize: 12, flex: 1 }}>
-                  Local Mode Demo OTP: <Text style={{ fontWeight: '800' }}>{generatedOtp}</Text>
-                </Text>
-              </View>
+              {!isSupabaseConfigured && (
+                <View style={[styles.demoOtpBanner, { backgroundColor: theme.colors.warningSoft }]}>
+                  <Icon name="sparkles" size={15} color={theme.colors.warning} />
+                  <Text style={{ color: theme.colors.text, fontSize: 12, flex: 1 }}>
+                    Local Mode Demo OTP: <Text style={{ fontWeight: '800' }}>{generatedOtp}</Text>
+                  </Text>
+                </View>
+              )}
 
               <TextInput
                 value={otpInput}

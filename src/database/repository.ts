@@ -1,4 +1,12 @@
+import { isSupabaseConfigured } from '../lib/supabase';
 import { NoteNestNative } from '../native/NoteNestNative';
+import { authRepository } from '../repositories/authRepository';
+import { notesRepository } from '../repositories/notesRepository';
+import { profileRepository } from '../repositories/profileRepository';
+import { flashcardService } from '../services/flashcardService';
+import { notificationService } from '../services/notificationService';
+import { preferenceService } from '../services/preferenceService';
+import { quizService } from '../services/quizService';
 import {
   ExamPlanItem,
   Flashcard,
@@ -167,11 +175,51 @@ export const Repository = {
       'INSERT OR REPLACE INTO user_preferences (key, value) VALUES (?, ?)',
       [key, value]
     );
+    if (isSupabaseConfigured) {
+      const sessionUser = await authRepository.getSessionUser().catch(() => null);
+      if (sessionUser) {
+        const patch: Record<string, unknown> = {};
+        if (key === 'themeMode') patch.theme = value === 'dark' ? 'dark' : 'light';
+        if (key === 'pushNotifications') patch.notifications_enabled = value === 'true';
+        if (key === 'peerUpvotesNotif') patch.peer_upvotes_notif = value === 'true';
+        if (key === 'studyRemindersNotif') patch.study_reminders_notif = value === 'true';
+        if (key === 'offlineWifiOnly') patch.offline_wifi_only = value === 'true';
+        if (key === 'customTimerPresets') {
+          try {
+            patch.custom_timer_presets = JSON.parse(value);
+          } catch {
+            // ignore
+          }
+        }
+        if (Object.keys(patch).length > 0) {
+          await preferenceService.upsertPreference(sessionUser.id, patch).catch(() => {});
+        }
+      }
+    }
   },
 
-  // --- Auth & Session (Local/Demo Mode with Keystore Secure Storage) ---
+  // --- Auth & Session (Supabase Auth when configured; SQLite local fallback otherwise) ---
   async getCurrentSessionUser(): Promise<User | null> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      const remoteUser = await authRepository.getSessionUser().catch(() => null);
+      if (remoteUser) {
+        // Sync remote preferences into local cache on session restore
+        const remotePrefs = await preferenceService.getPreferences(remoteUser.id).catch(() => null);
+        if (remotePrefs) {
+          await NoteNestNative.dbExecuteBatch([
+            { sql: 'INSERT OR REPLACE INTO user_preferences (key, value) VALUES (?, ?)', params: ['themeMode', remotePrefs.theme] },
+            { sql: 'INSERT OR REPLACE INTO user_preferences (key, value) VALUES (?, ?)', params: ['pushNotifications', String(remotePrefs.notificationsEnabled)] },
+            { sql: 'INSERT OR REPLACE INTO user_preferences (key, value) VALUES (?, ?)', params: ['peerUpvotesNotif', String(remotePrefs.peerUpvotesNotif)] },
+            { sql: 'INSERT OR REPLACE INTO user_preferences (key, value) VALUES (?, ?)', params: ['studyRemindersNotif', String(remotePrefs.studyRemindersNotif)] },
+            { sql: 'INSERT OR REPLACE INTO user_preferences (key, value) VALUES (?, ?)', params: ['offlineWifiOnly', String(remotePrefs.offlineWifiOnly)] },
+            { sql: 'INSERT OR REPLACE INTO user_preferences (key, value) VALUES (?, ?)', params: ['customTimerPresets', JSON.stringify(remotePrefs.customTimerPresets)] },
+          ]).catch(() => {});
+        }
+        return remoteUser;
+      }
+      return null;
+    }
     const userId = await NoteNestNative.secureGet(SESSION_KEY);
     if (!userId) return null;
     const rows = await NoteNestNative.dbQuery('SELECT * FROM users WHERE id = ?', [userId]);
@@ -180,6 +228,9 @@ export const Repository = {
 
   async login(identifier: string, password: string): Promise<User> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      return authRepository.login(identifier, password);
+    }
     const trimmed = identifier.trim().toLowerCase();
     const rows = await NoteNestNative.dbQuery(
       'SELECT * FROM users WHERE LOWER(email) = ? OR LOWER(phone) = ? OR LOWER(handle) = ?',
@@ -199,6 +250,9 @@ export const Repository = {
 
   async loginDemoGoogle(): Promise<User> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      throw new Error('Supabase Auth is active. Please sign in with your registered email and password.');
+    }
     const rows = await NoteNestNative.dbQuery('SELECT * FROM users WHERE id = ?', ['user_arun']);
     if (rows.length === 0) throw new Error('Demo user not available');
     const user = mapUserRow(rows[0]);
@@ -212,8 +266,12 @@ export const Repository = {
     phone?: string;
     department: string;
     password: string;
-  }): Promise<User> {
+  }): Promise<User & { requiresEmailVerification?: boolean }> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      const res = await authRepository.signUp(input);
+      return { ...res.user, requiresEmailVerification: res.requiresEmailVerification };
+    }
     const email = input.email.trim().toLowerCase();
     const existing = await NoteNestNative.dbQuery(
       'SELECT id FROM users WHERE LOWER(email) = ?',
@@ -282,8 +340,24 @@ export const Repository = {
     return mapUserRow(rows[0]);
   },
 
+  async sendPasswordResetEmail(email: string): Promise<void> {
+    if (isSupabaseConfigured) {
+      await authRepository.sendPasswordResetEmail(email);
+    }
+  },
+
+  async verifyRecoveryOtp(email: string, otp: string): Promise<void> {
+    if (isSupabaseConfigured) {
+      await authRepository.verifyRecoveryOtp(email, otp);
+    }
+  },
+
   async resetPassword(email: string, newPassword: string): Promise<void> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      await authRepository.updatePassword(newPassword);
+      return;
+    }
     const trimmed = email.trim().toLowerCase();
     const rows = await NoteNestNative.dbQuery(
       'SELECT id FROM users WHERE LOWER(email) = ?',
@@ -300,6 +374,10 @@ export const Repository = {
 
   async changePassword(userId: string, currentPassword: string, newPassword: string): Promise<void> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      await authRepository.updatePassword(newPassword);
+      return;
+    }
     const rows = await NoteNestNative.dbQuery('SELECT * FROM users WHERE id = ?', [userId]);
     if (rows.length === 0) throw new Error('User not found.');
     const user = mapUserRow(rows[0]);
@@ -313,12 +391,19 @@ export const Repository = {
   },
 
   async logout(): Promise<void> {
+    if (isSupabaseConfigured) {
+      await authRepository.logout();
+    }
     await NoteNestNative.secureDelete(SESSION_KEY);
   },
 
   // --- Users & Profiles ---
   async getUserById(userId: string): Promise<User | null> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      const remote = await profileRepository.getById(userId).catch(() => null);
+      if (remote) return remote;
+    }
     const rows = await NoteNestNative.dbQuery('SELECT * FROM users WHERE id = ?', [userId]);
     return rows.length > 0 ? mapUserRow(rows[0]) : null;
   },
@@ -340,6 +425,9 @@ export const Repository = {
     }
   ): Promise<User> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      return profileRepository.update(userId, updates);
+    }
     await NoteNestNative.dbExecute(
       `UPDATE users SET
         full_name = ?, handle = ?, email = ?, phone = ?, department = ?, semester = ?,
@@ -374,6 +462,13 @@ export const Repository = {
     avgRating: number;
   }> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      try {
+        return await profileRepository.getStats(userId);
+      } catch {
+        // fallback to local cache when offline
+      }
+    }
     const rows = await NoteNestNative.dbQuery<{
       cnt: number;
       upvotes: number;
@@ -402,6 +497,13 @@ export const Repository = {
   // --- Subjects & Semesters ---
   async getSubjects(): Promise<Subject[]> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      try {
+        return await notesRepository.getSubjects();
+      } catch {
+        // fallback to SQLite cache when offline
+      }
+    }
     const rows = await NoteNestNative.dbQuery('SELECT * FROM subjects ORDER BY is_custom ASC, name ASC', []);
     return rows.map(r => ({
       id: String(r.id),
@@ -417,6 +519,9 @@ export const Repository = {
 
   async addCustomSubject(name: string, code: string, department: string): Promise<Subject> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      return notesRepository.addCustomSubject(name, code, department);
+    }
     const id = uid('sub');
     const colors = ['#3A2FD0', '#7C3AED', '#059669', '#D97706', '#2563EB'];
     const color = colors[Math.floor(Math.random() * colors.length)];
@@ -438,6 +543,13 @@ export const Repository = {
 
   async getSemesters(): Promise<Semester[]> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      try {
+        return await notesRepository.getSemesters();
+      } catch {
+        // fallback to SQLite cache when offline
+      }
+    }
     const rows = await NoteNestNative.dbQuery('SELECT * FROM semesters ORDER BY order_index ASC', []);
     return rows.map(r => ({
       id: String(r.id),
@@ -450,6 +562,13 @@ export const Repository = {
   // --- Notes Queries & Mutations ---
   async getNotes(userId: string): Promise<Note[]> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      try {
+        return await notesRepository.getNotes(userId);
+      } catch {
+        // graceful offline fallback to local SQLite
+      }
+    }
     const rows = await NoteNestNative.dbQuery(
       `${NOTE_SELECT_BASE} ORDER BY n.created_at DESC`,
       [userId, userId, userId]
@@ -459,6 +578,14 @@ export const Repository = {
 
   async getNoteById(noteId: string, userId: string): Promise<Note | null> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      try {
+        const remote = await notesRepository.getNoteById(noteId, userId);
+        if (remote) return remote;
+      } catch {
+        // graceful offline fallback
+      }
+    }
     const rows = await NoteNestNative.dbQuery(
       `${NOTE_SELECT_BASE} WHERE n.id = ?`,
       [userId, userId, userId, noteId]
@@ -467,11 +594,22 @@ export const Repository = {
   },
 
   async incrementNoteViews(noteId: string): Promise<void> {
+    if (isSupabaseConfigured) {
+      await notesRepository.incrementViews(noteId).catch(() => {});
+      return;
+    }
     await NoteNestNative.dbExecute('UPDATE notes SET views_count = views_count + 1 WHERE id = ?', [noteId]);
   },
 
   async searchNotes(userId: string, filters: SearchFilters): Promise<Note[]> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      try {
+        return await notesRepository.searchNotes(userId, filters);
+      } catch {
+        // graceful offline fallback
+      }
+    }
     const where: string[] = [];
     const params: unknown[] = [userId, userId, userId];
 
@@ -507,6 +645,13 @@ export const Repository = {
 
   async getNotesByAuthor(authorId: string, viewerUserId: string): Promise<Note[]> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      try {
+        return await notesRepository.getNotesByAuthor(authorId, viewerUserId);
+      } catch {
+        // graceful offline fallback
+      }
+    }
     const rows = await NoteNestNative.dbQuery(
       `${NOTE_SELECT_BASE} WHERE n.author_id = ? ORDER BY n.created_at DESC`,
       [viewerUserId, viewerUserId, viewerUserId, authorId]
@@ -533,6 +678,9 @@ export const Repository = {
     visibility: NoteVisibility;
   }): Promise<Note> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      return notesRepository.createNote(input);
+    }
     const id = uid('note');
     const now = new Date().toISOString();
     const contentBody = `## ${input.title}\n${input.description}\n\n## Key Metadata\nSubject: ${input.subjectName} (${input.subjectCode})\nTerm: ${input.semesterName}\nTopics: ${input.tags.join(', ') || 'General Revision'}\nAttached File: ${input.fileName}`;
@@ -620,6 +768,10 @@ export const Repository = {
     }
   ): Promise<void> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      await notesRepository.updateNoteMetadata(noteId, updates);
+      return;
+    }
     await NoteNestNative.dbExecute(
       `UPDATE notes SET
         title = ?, description = ?, subject_id = ?, subject_name = ?, subject_code = ?,
@@ -643,6 +795,9 @@ export const Repository = {
 
   async deleteNote(noteId: string): Promise<void> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      await notesRepository.deleteNote(noteId);
+    }
     const rows = await NoteNestNative.dbQuery<{ file_path: string | null }>(
       'SELECT file_path FROM notes WHERE id = ?',
       [noteId]
@@ -669,6 +824,22 @@ export const Repository = {
   // --- Bookmarks ---
   async toggleBookmark(userId: string, noteId: string): Promise<boolean> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      const next = await notesRepository.toggleBookmark(userId, noteId);
+      // Mirror to local SQLite cache
+      if (next) {
+        await NoteNestNative.dbExecute(
+          'INSERT OR IGNORE INTO bookmarks (id, user_id, note_id, created_at) VALUES (?,?,?,?)',
+          [uid('bm'), userId, noteId, new Date().toISOString()]
+        ).catch(() => {});
+      } else {
+        await NoteNestNative.dbExecute(
+          'DELETE FROM bookmarks WHERE user_id = ? AND note_id = ?',
+          [userId, noteId]
+        ).catch(() => {});
+      }
+      return next;
+    }
     const existing = await NoteNestNative.dbQuery(
       'SELECT id FROM bookmarks WHERE user_id = ? AND note_id = ?',
       [userId, noteId]
@@ -690,6 +861,13 @@ export const Repository = {
 
   async getBookmarkedNotes(userId: string): Promise<Note[]> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      try {
+        return await notesRepository.getBookmarkedNotes(userId);
+      } catch {
+        // fallback to local SQLite cache when offline
+      }
+    }
     const rows = await NoteNestNative.dbQuery(
       `${NOTE_SELECT_BASE} WHERE b.id IS NOT NULL ORDER BY b.created_at DESC`,
       [userId, userId, userId]
@@ -700,6 +878,16 @@ export const Repository = {
   // --- Offline Downloads ---
   async downloadNoteOffline(userId: string, note: Note): Promise<{ localPath: string; fileSize: number }> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      const saved = await notesRepository.downloadNoteOffline(userId, note);
+      // Also mirror into local SQLite downloads table for offline access without internet
+      await NoteNestNative.dbExecute(
+        `INSERT OR REPLACE INTO downloads (id, user_id, note_id, local_path, file_size_bytes, downloaded_at)
+         VALUES (?,?,?,?,?,?)`,
+        [uid('dl'), userId, note.id, saved.localPath, saved.fileSize, new Date().toISOString()]
+      ).catch(() => {});
+      return saved;
+    }
     const saved = await NoteNestNative.saveOfflineFile(
       note.id,
       note.filePath,
@@ -721,6 +909,9 @@ export const Repository = {
 
   async removeOfflineDownload(userId: string, noteId: string): Promise<void> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      await notesRepository.removeDownload(userId, noteId).catch(() => {});
+    }
     const rows = await NoteNestNative.dbQuery<{ local_path: string }>(
       'SELECT local_path FROM downloads WHERE user_id = ? AND note_id = ?',
       [userId, noteId]
@@ -736,6 +927,13 @@ export const Repository = {
 
   async getOfflineNotes(userId: string): Promise<Note[]> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      try {
+        return await notesRepository.getDownloadedNotes(userId);
+      } catch {
+        // offline fallback to local SQLite
+      }
+    }
     const rows = await NoteNestNative.dbQuery(
       `${NOTE_SELECT_BASE} WHERE d.id IS NOT NULL ORDER BY d.downloaded_at DESC`,
       [userId, userId, userId]
@@ -746,6 +944,9 @@ export const Repository = {
   // --- Ratings & Upvotes ---
   async toggleUpvote(userId: string, noteId: string): Promise<boolean> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      return notesRepository.toggleUpvote(userId, noteId);
+    }
     const existing = await NoteNestNative.dbQuery<{ upvoted: number; rating: number }>(
       'SELECT upvoted, rating FROM ratings WHERE user_id = ? AND note_id = ?',
       [userId, noteId]
@@ -776,6 +977,10 @@ export const Repository = {
 
   async rateNote(userId: string, noteId: string, stars: number): Promise<void> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      await notesRepository.rateNote(userId, noteId, stars);
+      return;
+    }
     const existing = await NoteNestNative.dbQuery<{ upvoted: number; rating: number }>(
       'SELECT upvoted, rating FROM ratings WHERE user_id = ? AND note_id = ?',
       [userId, noteId]
@@ -805,6 +1010,9 @@ export const Repository = {
   // --- Follows ---
   async isFollowing(followerId: string, authorId: string): Promise<boolean> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      return profileRepository.isFollowing(followerId, authorId).catch(() => false);
+    }
     const rows = await NoteNestNative.dbQuery(
       'SELECT 1 FROM follows WHERE follower_id = ? AND author_id = ?',
       [followerId, authorId]
@@ -814,6 +1022,9 @@ export const Repository = {
 
   async toggleFollow(followerId: string, authorId: string): Promise<boolean> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      return profileRepository.toggleFollow(followerId, authorId);
+    }
     const following = await this.isFollowing(followerId, authorId);
     if (following) {
       await NoteNestNative.dbExecute(
@@ -831,6 +1042,10 @@ export const Repository = {
 
   async tipAuthorKarma(authorId: string, points = 25): Promise<void> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      await profileRepository.tipKarma(authorId, points);
+      return;
+    }
     await NoteNestNative.dbExecute(
       'UPDATE users SET karma_points = karma_points + ? WHERE id = ?',
       [points, authorId]
@@ -840,6 +1055,13 @@ export const Repository = {
   // --- Notifications ---
   async getNotifications(userId: string): Promise<NotificationItem[]> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      try {
+        return await notificationService.getNotifications(userId);
+      } catch {
+        // fallback to SQLite
+      }
+    }
     const rows = await NoteNestNative.dbQuery(
       'SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC',
       [userId]
@@ -858,14 +1080,26 @@ export const Repository = {
   },
 
   async markNotificationRead(id: string): Promise<void> {
+    if (isSupabaseConfigured) {
+      await notificationService.markRead(id).catch(() => {});
+      return;
+    }
     await NoteNestNative.dbExecute('UPDATE notifications SET is_read = 1 WHERE id = ?', [id]);
   },
 
   async markAllNotificationsRead(userId: string): Promise<void> {
+    if (isSupabaseConfigured) {
+      await notificationService.markAllRead(userId).catch(() => {});
+      return;
+    }
     await NoteNestNative.dbExecute('UPDATE notifications SET is_read = 1 WHERE user_id = ?', [userId]);
   },
 
   async dismissNotification(id: string): Promise<void> {
+    if (isSupabaseConfigured) {
+      await notificationService.dismiss(id).catch(() => {});
+      return;
+    }
     await NoteNestNative.dbExecute('DELETE FROM notifications WHERE id = ?', [id]);
   },
 
@@ -892,6 +1126,13 @@ export const Repository = {
   // --- Flashcards ---
   async getFlashcards(userId: string, noteId?: string): Promise<Flashcard[]> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      try {
+        return await flashcardService.getFlashcards(userId, noteId);
+      } catch {
+        // fallback to SQLite
+      }
+    }
     const sql = noteId
       ? 'SELECT * FROM flashcards WHERE (user_id = ? OR user_id = "user_arun") AND note_id = ? ORDER BY created_at DESC'
       : 'SELECT * FROM flashcards WHERE (user_id = ? OR user_id = "user_arun") ORDER BY created_at DESC';
@@ -923,6 +1164,9 @@ export const Repository = {
     formula?: string;
   }): Promise<Flashcard> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      return flashcardService.createFlashcard(input);
+    }
     const id = uid('fc');
     const now = new Date().toISOString();
     await NoteNestNative.dbExecute(
@@ -960,6 +1204,10 @@ export const Repository = {
   },
 
   async updateFlashcardStatus(id: string, status: FlashcardStatus): Promise<void> {
+    if (isSupabaseConfigured) {
+      await flashcardService.updateStatus(id, status).catch(() => {});
+      return;
+    }
     await NoteNestNative.dbExecute(
       'UPDATE flashcards SET status = ?, review_count = review_count + 1 WHERE id = ?',
       [status, id]
@@ -967,6 +1215,10 @@ export const Repository = {
   },
 
   async toggleFlashcardBookmark(id: string): Promise<void> {
+    if (isSupabaseConfigured) {
+      await flashcardService.toggleBookmark(id).catch(() => {});
+      return;
+    }
     await NoteNestNative.dbExecute(
       'UPDATE flashcards SET is_bookmarked = CASE WHEN is_bookmarked = 1 THEN 0 ELSE 1 END WHERE id = ?',
       [id]
@@ -1007,6 +1259,9 @@ export const Repository = {
     totalQuestions: number
   ): Promise<void> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      await quizService.saveQuizResult(userId, noteId, noteTitle, score, totalQuestions).catch(() => {});
+    }
     await NoteNestNative.dbExecute(
       'INSERT INTO quiz_results (id, user_id, note_id, note_title, score, total_questions, completed_at) VALUES (?,?,?,?,?,?,?)',
       [uid('qr'), userId, noteId, noteTitle, score, totalQuestions, new Date().toISOString()]
@@ -1015,6 +1270,13 @@ export const Repository = {
 
   async getQuizResults(userId: string): Promise<QuizResult[]> {
     await initializeDatabase();
+    if (isSupabaseConfigured) {
+      try {
+        return await quizService.getQuizResults(userId);
+      } catch {
+        // fallback to local SQLite
+      }
+    }
     const rows = await NoteNestNative.dbQuery(
       'SELECT * FROM quiz_results WHERE user_id = ? ORDER BY completed_at DESC LIMIT 20',
       [userId]

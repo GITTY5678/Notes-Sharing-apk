@@ -53,6 +53,8 @@ interface NativeBridgeSpec {
   deleteFile(filePath: string): Promise<boolean>;
   fileExists(filePath: string): Promise<boolean>;
   getStorageInfo(): Promise<StorageInfo>;
+  readFileAsBase64(filePath: string): Promise<string>;
+  downloadUrlToFile(url: string, noteId: string, fileName: string): Promise<OfflineSaveResult>;
 }
 
 const rawNative = NativeModules.NoteNestNative as NativeBridgeSpec | undefined;
@@ -98,6 +100,12 @@ const fallbackBridge: NativeBridgeSpec = {
   },
   async getStorageInfo() {
     return { freeBytes: 1_288_490_188, offlineBytes: 0, offlineCount: 0 };
+  },
+  async readFileAsBase64() {
+    return '';
+  },
+  async downloadUrlToFile(url, noteId) {
+    return { localPath: `/mock/${noteId}.pdf`, uri: url, fileSize: 120400 };
   },
 };
 

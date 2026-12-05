@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Alert,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -86,6 +87,14 @@ export const SignUpScreen: React.FC<Props> = ({ navigation }) => {
         department,
         password,
       });
+      if (created.requiresEmailVerification) {
+        Alert.alert(
+          'Verify Your Email',
+          `We sent a confirmation link to ${email.trim()}. Please verify your email before logging in.`,
+          [{ text: 'Go to Login', onPress: () => navigation.replace('Login') }]
+        );
+        return;
+      }
       setUser(created);
       navigation.replace('MainTabs');
     } catch (e: unknown) {

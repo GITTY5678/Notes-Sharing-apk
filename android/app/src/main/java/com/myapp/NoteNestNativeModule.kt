@@ -625,4 +625,53 @@ class NoteNestNativeModule(private val reactContext: ReactApplicationContext) :
       promise.reject("STORAGE_INFO_ERROR", e.message, e)
     }
   }
+
+  @ReactMethod
+  fun readFileAsBase64(filePath: String, promise: Promise) {
+    try {
+      val cleanPath = filePath.removePrefix("file://")
+      val file = File(cleanPath)
+      if (!file.exists()) {
+        promise.reject("FILE_NOT_FOUND", "File does not exist at path: $cleanPath")
+        return
+      }
+      val bytes = file.readBytes()
+      val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
+      promise.resolve(encoded)
+    } catch (e: Exception) {
+      promise.reject("READ_BASE64_ERROR", e.message, e)
+    }
+  }
+
+  @ReactMethod
+  fun downloadUrlToFile(url: String, noteId: String, fileName: String, promise: Promise) {
+    Thread {
+      try {
+        val safeId = noteId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+        val ext = File(fileName).extension.ifBlank { "pdf" }
+        val dest = File(getOfflineDir(), "${safeId}.$ext")
+        val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        conn.connectTimeout = 15000
+        conn.readTimeout = 30000
+        conn.requestMethod = "GET"
+        conn.connect()
+        if (conn.responseCode !in 200..299) {
+          promise.reject("DOWNLOAD_HTTP_ERROR", "HTTP ${conn.responseCode}")
+          return@Thread
+        }
+        conn.inputStream.use { input ->
+          FileOutputStream(dest).use { output ->
+            input.copyTo(output)
+          }
+        }
+        val map = Arguments.createMap()
+        map.putString("localPath", dest.absolutePath)
+        map.putString("uri", "file://${dest.absolutePath}")
+        map.putDouble("fileSize", dest.length().toDouble())
+        promise.resolve(map)
+      } catch (e: Exception) {
+        promise.reject("DOWNLOAD_URL_ERROR", e.message, e)
+      }
+    }.start()
+  }
 }
