@@ -1,16 +1,20 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Animated,
+  Easing,
   Modal,
   Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import Svg, { Circle } from 'react-native-svg';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Icon } from '../../components/Icons';
@@ -21,7 +25,12 @@ import { RootStackParamList } from '../../navigation/types';
 import { Radius, Spacing } from '../../theme/tokens';
 import { Note, Semester, Subject } from '../../types/models';
 
-const PRESETS = [15, 25, 45, 60];
+const DEFAULT_PRESETS = [15, 25, 45, 60];
+const RING_SIZE = 148;
+const RING_STROKE = 7;
+const RING_RADIUS = (RING_SIZE - RING_STROKE) / 2;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
 export const HomeScreen: React.FC = () => {
   const theme = useTheme();
@@ -35,10 +44,18 @@ export const HomeScreen: React.FC = () => {
   const [refreshing, setRefreshing] = useState(false);
 
   // Pomodoro state
+  const [presets, setPresets] = useState<number[]>(DEFAULT_PRESETS);
   const [selectedMins, setSelectedMins] = useState(25);
   const [secondsLeft, setSecondsLeft] = useState(25 * 60);
   const [timerRunning, setTimerRunning] = useState(false);
   const [sessionsDone, setSessionsDone] = useState(0);
+  const progressAnim = useRef(new Animated.Value(1)).current;
+
+  // Custom timer modal
+  const [showCustomTimer, setShowCustomTimer] = useState(false);
+  const [customMinsInput, setCustomMinsInput] = useState('');
+  const [saveCustomPreset, setSaveCustomPreset] = useState(true);
+  const [customTimerError, setCustomTimerError] = useState('');
 
   // Add subject modal
   const [showAddSubject, setShowAddSubject] = useState(false);
@@ -56,6 +73,28 @@ export const HomeScreen: React.FC = () => {
     setSemesters(sems);
     setNotes(allNotes);
   }, [user?.id]);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const rows = await import('../../native/NoteNestNative').then(m =>
+          m.NoteNestNative.dbQuery<{ value: string }>(
+            'SELECT value FROM user_preferences WHERE key = ?',
+            ['customTimerPresets']
+          )
+        );
+        if (rows[0]?.value) {
+          const parsed = JSON.parse(rows[0].value);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            const valid = parsed.filter((n: unknown) => typeof n === 'number' && n >= 1 && n <= 180);
+            if (valid.length > 0) setPresets(valid);
+          }
+        }
+      } catch {
+        // keep default presets
+      }
+    })();
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
@@ -78,6 +117,17 @@ export const HomeScreen: React.FC = () => {
     return () => clearInterval(t);
   }, [timerRunning, selectedMins]);
 
+  useEffect(() => {
+    const totalSeconds = Math.max(1, selectedMins * 60);
+    const ratio = Math.max(0, Math.min(1, secondsLeft / totalSeconds));
+    Animated.timing(progressAnim, {
+      toValue: ratio,
+      duration: timerRunning ? 950 : 280,
+      easing: timerRunning ? Easing.linear : Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+  }, [secondsLeft, selectedMins, timerRunning, progressAnim]);
+
   const selectPreset = (m: number) => {
     setTimerRunning(false);
     setSelectedMins(m);
@@ -88,6 +138,30 @@ export const HomeScreen: React.FC = () => {
     setTimerRunning(false);
     setSecondsLeft(selectedMins * 60);
   };
+
+  const handleApplyCustomTimer = async () => {
+    setCustomTimerError('');
+    const mins = parseInt(customMinsInput.trim(), 10);
+    if (isNaN(mins) || mins < 1 || mins > 180) {
+      setCustomTimerError('Please enter a duration between 1 and 180 minutes.');
+      return;
+    }
+    if (saveCustomPreset && !presets.includes(mins)) {
+      const updated = [...presets, mins].sort((a, b) => a - b);
+      setPresets(updated);
+      await Repository.setPreference('customTimerPresets', JSON.stringify(updated)).catch(() => {});
+    }
+    setTimerRunning(false);
+    setSelectedMins(mins);
+    setSecondsLeft(mins * 60);
+    setCustomMinsInput('');
+    setShowCustomTimer(false);
+  };
+
+  const ringStrokeDashoffset = progressAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [RING_CIRCUMFERENCE, 0],
+  });
 
   const formatTimer = (sec: number) => {
     const mm = Math.floor(sec / 60);
@@ -117,7 +191,6 @@ export const HomeScreen: React.FC = () => {
     setRefreshing(false);
   };
 
-  const firstName = (user?.fullName ?? 'Student').split(' ')[0];
   const trendingNotes = notes.filter(n => n.isTrending);
   const recentNotes = notes.slice(0, 6);
 
@@ -157,24 +230,6 @@ export const HomeScreen: React.FC = () => {
         contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
-        {/* Greeting + Streak */}
-        <View style={styles.greetingRow}>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.greetingTitle, { color: theme.colors.text }]}>
-              Hi {firstName} 👋
-            </Text>
-            <Text style={[styles.greetingSub, { color: theme.colors.textSecondary }]}>
-              Ready to conquer your revision today?
-            </Text>
-          </View>
-          <View style={[styles.streakPill, { backgroundColor: theme.colors.warningSoft }]}>
-            <Icon name="flame" size={16} color={theme.colors.warning} />
-            <Text style={[styles.streakText, { color: theme.colors.warning }]}>
-              {user?.studyStreak ?? 6} Days Streak
-            </Text>
-          </View>
-        </View>
-
         {/* Quick Search Bar */}
         <View
           style={[
@@ -219,49 +274,107 @@ export const HomeScreen: React.FC = () => {
                 Focus Study Timer
               </Text>
             </View>
-            <Pill
-              label={`${sessionsDone} Sessions Done`}
-              bg={theme.colors.successSoft}
-              color={theme.colors.success}
-            />
-          </View>
-
-          <View style={styles.timerCenter}>
-            <View style={[styles.timerRing, { borderColor: theme.colors.primary }]}>
-              <Text style={[styles.timerDigits, { color: theme.colors.text }]}>
-                {formatTimer(secondsLeft)}
-              </Text>
-              <Text style={[styles.timerLabel, { color: theme.colors.textMuted }]}>
-                {timerRunning ? 'Deep Focus Active' : 'Pomodoro Interval'}
-              </Text>
+            <View style={styles.pomoHeaderRight}>
+              <Pill
+                label={`${sessionsDone} Sessions Done`}
+                bg={theme.colors.successSoft}
+                color={theme.colors.success}
+              />
+              <TouchableOpacity
+                accessibilityLabel="Custom timer duration"
+                onPress={() => {
+                  setCustomTimerError('');
+                  setCustomMinsInput(String(selectedMins));
+                  setShowCustomTimer(true);
+                }}
+                style={[styles.pomoPlusBtn, { backgroundColor: theme.colors.primarySoft }]}>
+                <Icon name="plus" size={16} color={theme.colors.primary} />
+              </TouchableOpacity>
             </View>
           </View>
 
-          <View style={styles.presetRow}>
-            {PRESETS.map(m => {
-              const active = selectedMins === m;
-              return (
-                <TouchableOpacity
-                  key={m}
-                  onPress={() => selectPreset(m)}
-                  style={[
-                    styles.presetChip,
-                    {
-                      backgroundColor: active ? theme.colors.primary : theme.colors.inputBg,
-                    },
-                  ]}>
-                  <Text
-                    style={{
-                      color: active ? theme.colors.onPrimary : theme.colors.textSecondary,
-                      fontWeight: '700',
-                      fontSize: 12,
-                    }}>
-                    {m}m
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
+          <View style={styles.timerCenter}>
+            <View style={styles.timerRingWrap}>
+              <Svg width={RING_SIZE} height={RING_SIZE} viewBox={`0 0 ${RING_SIZE} ${RING_SIZE}`}>
+                <Circle
+                  cx={RING_SIZE / 2}
+                  cy={RING_SIZE / 2}
+                  r={RING_RADIUS}
+                  stroke={theme.colors.border}
+                  strokeWidth={RING_STROKE}
+                  fill="none"
+                />
+                <AnimatedCircle
+                  cx={RING_SIZE / 2}
+                  cy={RING_SIZE / 2}
+                  r={RING_RADIUS}
+                  stroke={theme.colors.primary}
+                  strokeWidth={RING_STROKE}
+                  fill="none"
+                  strokeDasharray={`${RING_CIRCUMFERENCE} ${RING_CIRCUMFERENCE}`}
+                  strokeDashoffset={ringStrokeDashoffset}
+                  strokeLinecap="round"
+                  rotation="-90"
+                  origin={`${RING_SIZE / 2}, ${RING_SIZE / 2}`}
+                />
+              </Svg>
+              <View style={styles.timerOverlayText}>
+                <Text style={[styles.timerDigits, { color: theme.colors.text }]}>
+                  {formatTimer(secondsLeft)}
+                </Text>
+                <Text style={[styles.timerLabel, { color: theme.colors.textMuted }]}>
+                  {timerRunning ? 'Deep Focus Active' : `${selectedMins}m Focus`}
+                </Text>
+              </View>
+            </View>
           </View>
+
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            <View style={styles.presetRow}>
+              {presets.map(m => {
+                const active = selectedMins === m;
+                return (
+                  <TouchableOpacity
+                    key={m}
+                    onPress={() => selectPreset(m)}
+                    style={[
+                      styles.presetChip,
+                      {
+                        backgroundColor: active ? theme.colors.primary : theme.colors.inputBg,
+                      },
+                    ]}>
+                    <Text
+                      style={{
+                        color: active ? theme.colors.onPrimary : theme.colors.textSecondary,
+                        fontWeight: '700',
+                        fontSize: 12,
+                      }}>
+                      {m}m
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+              <TouchableOpacity
+                onPress={() => {
+                  setCustomTimerError('');
+                  setCustomMinsInput('');
+                  setShowCustomTimer(true);
+                }}
+                style={[
+                  styles.presetChip,
+                  {
+                    backgroundColor: theme.colors.primarySoft,
+                    flexDirection: 'row',
+                    gap: 4,
+                  },
+                ]}>
+                <Icon name="plus" size={13} color={theme.colors.primary} />
+                <Text style={{ color: theme.colors.primary, fontWeight: '700', fontSize: 12 }}>
+                  Custom
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </ScrollView>
 
           <View style={styles.pomoActions}>
             <PrimaryButton
@@ -498,6 +611,48 @@ export const HomeScreen: React.FC = () => {
         </View>
       </ScrollView>
 
+      {/* Custom Timer Modal */}
+      <Modal
+        visible={showCustomTimer}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowCustomTimer(false)}>
+        <Pressable
+          style={[styles.modalOverlay, { backgroundColor: theme.colors.overlay }]}
+          onPress={() => setShowCustomTimer(false)}>
+          <Pressable
+            style={[
+              styles.modalBox,
+              { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+            ]}
+            onPress={() => {}}>
+            <Text style={[styles.modalTitle, { color: theme.colors.text }]}>
+              Custom Focus Duration
+            </Text>
+            <TextField
+              label="Duration (Minutes)"
+              value={customMinsInput}
+              onChangeText={t => setCustomMinsInput(t.replace(/[^0-9]/g, '').slice(0, 3))}
+              keyboardType="number-pad"
+              placeholder="e.g. 30, 50, 90"
+              error={customTimerError}
+            />
+            <View style={styles.customSaveRow}>
+              <Text style={{ color: theme.colors.textSecondary, fontSize: 13, fontWeight: '600' }}>
+                Save as preset chip
+              </Text>
+              <Switch
+                value={saveCustomPreset}
+                onValueChange={setSaveCustomPreset}
+                trackColor={{ false: theme.colors.border, true: theme.colors.primary }}
+                thumbColor="#FFFFFF"
+              />
+            </View>
+            <PrimaryButton title="Set Focus Timer" onPress={handleApplyCustomTimer} />
+          </Pressable>
+        </Pressable>
+      </Modal>
+
       {/* Add Subject Modal */}
       <Modal
         visible={showAddSubject}
@@ -603,14 +758,25 @@ const styles = StyleSheet.create({
   },
   pomoCard: { gap: 14 },
   pomoHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  pomoHeaderRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  pomoPlusBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   pomoTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   pomoTitle: { fontSize: 14, fontWeight: '700' },
   timerCenter: { alignItems: 'center', paddingVertical: 4 },
-  timerRing: {
-    width: 134,
-    height: 134,
-    borderRadius: 67,
-    borderWidth: 6,
+  timerRingWrap: {
+    width: RING_SIZE,
+    height: RING_SIZE,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  timerOverlayText: {
+    position: 'absolute',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -618,10 +784,18 @@ const styles = StyleSheet.create({
   timerLabel: { fontSize: 11, marginTop: 2 },
   presetRow: { flexDirection: 'row', gap: 8 },
   presetChip: {
-    flex: 1,
+    minWidth: 56,
+    paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: Radius.md,
     alignItems: 'center',
+    justifyContent: 'center',
+  },
+  customSaveRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 14,
   },
   pomoActions: { flexDirection: 'row', gap: 10, alignItems: 'center' },
   resetBtn: {

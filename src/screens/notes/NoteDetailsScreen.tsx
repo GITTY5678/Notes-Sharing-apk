@@ -42,9 +42,10 @@ export const NoteDetailsScreen: React.FC<Props> = ({ route, navigation }) => {
   const [downloading, setDownloading] = useState(false);
   const [isFollowingAuthor, setIsFollowingAuthor] = useState(false);
 
-  // Preview pagination & zoom
+  // Preview pagination, zoom & full-screen mode
   const [currentPage, setCurrentPage] = useState(1);
   const [zoom, setZoom] = useState(1);
+  const [isFullScreen, setIsFullScreen] = useState(false);
   const [renderedPdfUri, setRenderedPdfUri] = useState<string | null>(null);
   const [pdfPageCount, setPdfPageCount] = useState<number | null>(null);
 
@@ -205,6 +206,12 @@ export const NoteDetailsScreen: React.FC<Props> = ({ route, navigation }) => {
                 onPress={() => setZoom(z => Math.min(1.6, Number((z + 0.15).toFixed(2))))}
                 style={[styles.zoomBtn, { backgroundColor: theme.colors.inputBg }]}>
                 <Icon name="zoom-in" size={16} color={theme.colors.text} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                accessibilityLabel="Open full screen reader"
+                onPress={() => setIsFullScreen(true)}
+                style={[styles.zoomBtn, { backgroundColor: theme.colors.primarySoft }]}>
+                <Icon name="maximize" size={15} color={theme.colors.primary} />
               </TouchableOpacity>
             </View>
           </View>
@@ -479,6 +486,126 @@ export const NoteDetailsScreen: React.FC<Props> = ({ route, navigation }) => {
         />
       </View>
 
+      {/* Full-Screen Note Reader Modal */}
+      <Modal
+        visible={isFullScreen}
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => setIsFullScreen(false)}>
+        <SafeAreaView style={[styles.fullScreenWrap, { backgroundColor: theme.colors.bg }]}>
+          <View
+            style={[
+              styles.fullScreenHeader,
+              { backgroundColor: theme.colors.surface, borderBottomColor: theme.colors.border },
+            ]}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.fullScreenTitle, { color: theme.colors.text }]} numberOfLines={1}>
+                {note.title}
+              </Text>
+              <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>
+                Page {currentPage} of {totalPages} • {Math.round(zoom * 100)}%
+              </Text>
+            </View>
+            <View style={styles.zoomRow}>
+              <TouchableOpacity
+                onPress={() => setZoom(z => Math.max(0.85, Number((z - 0.15).toFixed(2))))}
+                style={[styles.zoomBtn, { backgroundColor: theme.colors.inputBg }]}>
+                <Icon name="zoom-out" size={16} color={theme.colors.text} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setZoom(z => Math.min(1.8, Number((z + 0.15).toFixed(2))))}
+                style={[styles.zoomBtn, { backgroundColor: theme.colors.inputBg }]}>
+                <Icon name="zoom-in" size={16} color={theme.colors.text} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                accessibilityLabel="Exit full screen"
+                onPress={() => setIsFullScreen(false)}
+                style={[styles.exitFullBtn, { backgroundColor: theme.colors.primarySoft }]}>
+                <Icon name="minimize" size={15} color={theme.colors.primary} />
+                <Text style={{ color: theme.colors.primary, fontSize: 12, fontWeight: '700' }}>
+                  Exit
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          <View style={styles.fullScreenBody}>
+            {renderedPdfUri ? (
+              <ScrollView
+                contentContainerStyle={styles.fullScreenImgScroll}
+                showsVerticalScrollIndicator={false}>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                  <Image
+                    source={{ uri: renderedPdfUri }}
+                    resizeMode="contain"
+                    style={{
+                      width: 340 * zoom,
+                      height: 520 * zoom,
+                      borderRadius: 10,
+                    }}
+                  />
+                </ScrollView>
+              </ScrollView>
+            ) : (
+              <ScrollView
+                contentContainerStyle={styles.fullScreenTextScroll}
+                showsVerticalScrollIndicator={false}>
+                <Text
+                  style={[
+                    styles.pageTitle,
+                    { color: theme.colors.primary, fontSize: Math.round(18 * zoom), marginBottom: 12 },
+                  ]}>
+                  {currentSection.split('\n')[0]}
+                </Text>
+                <Text
+                  style={[
+                    styles.pageBody,
+                    {
+                      color: theme.colors.text,
+                      fontSize: Math.round(15 * zoom),
+                      lineHeight: Math.round(24 * zoom),
+                    },
+                  ]}>
+                  {currentSection.split('\n').slice(1).join('\n') || note.description}
+                </Text>
+              </ScrollView>
+            )}
+          </View>
+
+          <View
+            style={[
+              styles.fullScreenFooter,
+              { backgroundColor: theme.colors.surface, borderTopColor: theme.colors.border },
+            ]}>
+            <TouchableOpacity
+              disabled={currentPage <= 1}
+              onPress={() => setCurrentPage(p => Math.max(1, p - 1))}
+              style={[
+                styles.fullPagerBtn,
+                { backgroundColor: theme.colors.inputBg, opacity: currentPage <= 1 ? 0.4 : 1 },
+              ]}>
+              <Text style={{ color: theme.colors.primary, fontWeight: '700', fontSize: 13 }}>
+                ‹ Previous Page
+              </Text>
+            </TouchableOpacity>
+            <Text style={{ color: theme.colors.textSecondary, fontWeight: '700', fontSize: 12 }}>
+              {currentPage} / {totalPages}
+            </Text>
+            <TouchableOpacity
+              disabled={currentPage >= totalPages}
+              onPress={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+              style={[
+                styles.fullPagerBtn,
+                { backgroundColor: theme.colors.inputBg, opacity: currentPage >= totalPages ? 0.4 : 1 },
+              ]}>
+              <Text style={{ color: theme.colors.primary, fontWeight: '700', fontSize: 13 }}>
+                Next Page ›
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </SafeAreaView>
+      </Modal>
+
       {/* Rating Modal */}
       <Modal
         visible={showRateModal}
@@ -621,4 +748,46 @@ const styles = StyleSheet.create({
   modalBox: { borderRadius: Radius.xl, borderWidth: 1, padding: Spacing.xl, gap: 14 },
   modalTitle: { fontSize: 18, fontWeight: '800', textAlign: 'center' },
   starsRow: { flexDirection: 'row', justifyContent: 'center', gap: 10, paddingVertical: 8 },
+  fullScreenWrap: { flex: 1 },
+  fullScreenHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+  },
+  fullScreenTitle: { fontSize: 15, fontWeight: '800' },
+  exitFullBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: Radius.pill,
+  },
+  fullScreenBody: { flex: 1 },
+  fullScreenImgScroll: {
+    flexGrow: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: Spacing.md,
+  },
+  fullScreenTextScroll: {
+    padding: Spacing.xl,
+    paddingBottom: 40,
+  },
+  fullScreenFooter: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: 12,
+    borderTopWidth: 1,
+  },
+  fullPagerBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: Radius.pill,
+  },
 });

@@ -50,7 +50,9 @@ export type IconName =
   | 'wifi-off'
   | 'folder'
   | 'phone'
-  | 'globe';
+  | 'globe'
+  | 'maximize'
+  | 'minimize';
 
 interface IconProps {
   name: IconName;
@@ -354,6 +356,22 @@ export const Icon: React.FC<IconProps> = ({
           <Circle cx="12" cy="12" r="10" {...common} />
           <Line x1="2" y1="12" x2="22" y2="12" {...common} />
           <Path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" {...common} />
+        </>
+      )}
+      {name === 'maximize' && (
+        <>
+          <Polyline points="15 3 21 3 21 9" {...common} />
+          <Polyline points="9 21 3 21 3 15" {...common} />
+          <Line x1="21" y1="3" x2="14" y2="10" {...common} />
+          <Line x1="3" y1="21" x2="10" y2="14" {...common} />
+        </>
+      )}
+      {name === 'minimize' && (
+        <>
+          <Polyline points="4 14 10 14 10 20" {...common} />
+          <Polyline points="20 10 14 10 14 4" {...common} />
+          <Line x1="14" y1="10" x2="21" y2="3" {...common} />
+          <Line x1="3" y1="21" x2="10" y2="14" {...common} />
         </>
       )}
     </Svg>
