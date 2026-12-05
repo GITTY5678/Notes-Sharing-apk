@@ -18,7 +18,7 @@ import Svg, { Circle } from 'react-native-svg';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Icon } from '../../components/Icons';
-import { Avatar, Card, formatCount, Pill, PrimaryButton, TextField, timeAgo } from '../../components/UI';
+import { Avatar, Card, EmptyState, formatCount, Pill, PrimaryButton, TextField, timeAgo } from '../../components/UI';
 import { useApp, useTheme } from '../../context/AppContext';
 import { Repository } from '../../database/repository';
 import { RootStackParamList } from '../../navigation/types';
@@ -63,11 +63,11 @@ export const HomeScreen: React.FC = () => {
   const [newSubCode, setNewSubCode] = useState('');
 
   const loadData = useCallback(async () => {
-    const uid = user?.id ?? 'user_arun';
+    const uid = user?.id ?? '';
     const [subs, sems, allNotes] = await Promise.all([
       Repository.getSubjects(),
       Repository.getSemesters(),
-      Repository.getNotes(uid),
+      uid ? Repository.getNotes(uid) : Promise.resolve([]),
     ]);
     setSubjects(subs);
     setSemesters(sems);
@@ -192,6 +192,7 @@ export const HomeScreen: React.FC = () => {
   };
 
   const trendingNotes = notes.filter(n => n.isTrending);
+  const displayedTrending = trendingNotes.length > 0 ? trendingNotes : notes.slice(0, 3);
   const recentNotes = notes.slice(0, 6);
 
   return (
@@ -218,7 +219,7 @@ export const HomeScreen: React.FC = () => {
             onPress={() => navigation.navigate('MainTabs', { screen: 'ProfileTab' })}>
             <Avatar
               uri={user?.avatarUri}
-              initials={user?.avatarInitials ?? 'AK'}
+              initials={user?.avatarInitials ?? 'U'}
               color={user?.avatarColor ?? theme.colors.primary}
               size={36}
             />
@@ -504,7 +505,16 @@ export const HomeScreen: React.FC = () => {
         </View>
 
         <View style={{ gap: 12 }}>
-          {trendingNotes.map(note => (
+          {displayedTrending.length === 0 ? (
+            <EmptyState
+              icon="file-text"
+              title="No trending notes yet"
+              subtitle="Upload your first PDF or image note to start building your study library."
+              actionLabel="Upload Note"
+              onAction={() => navigation.navigate('UploadNote')}
+            />
+          ) : (
+            displayedTrending.map(note => (
             <Card
               key={note.id}
               onPress={() => navigation.navigate('NoteDetails', { noteId: note.id })}
@@ -559,7 +569,8 @@ export const HomeScreen: React.FC = () => {
                 </View>
               </View>
             </Card>
-          ))}
+            ))
+          )}
         </View>
 
         {/* Recently Added */}
@@ -576,7 +587,14 @@ export const HomeScreen: React.FC = () => {
         </View>
 
         <View style={{ gap: 10 }}>
-          {recentNotes.map(note => (
+          {recentNotes.length === 0 ? (
+            <EmptyState
+              icon="upload"
+              title="No recent uploads"
+              subtitle="Notes uploaded by you and your classmates will appear here."
+            />
+          ) : (
+            recentNotes.map(note => (
             <Card
               key={note.id}
               onPress={() => navigation.navigate('NoteDetails', { noteId: note.id })}
@@ -607,7 +625,8 @@ export const HomeScreen: React.FC = () => {
                 />
               </TouchableOpacity>
             </Card>
-          ))}
+            ))
+          )}
         </View>
       </ScrollView>
 

@@ -51,11 +51,13 @@ export const SearchResultsScreen: React.FC = () => {
   }, [route.params]);
 
   const runSearch = useCallback(async () => {
-    const uid = user?.id ?? 'user_arun';
+    const uid = user?.id ?? '';
     const [subs, sems, found] = await Promise.all([
       Repository.getSubjects(),
       Repository.getSemesters(),
-      Repository.searchNotes(uid, { query, subjectId, semesterId, format, sortBy }),
+      uid
+        ? Repository.searchNotes(uid, { query, subjectId, semesterId, format, sortBy })
+        : Promise.resolve([]),
     ]);
     setSubjects(subs);
     setSemesters(sems);

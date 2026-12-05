@@ -152,7 +152,7 @@ export const EditProfileScreen: React.FC<Props> = ({ navigation }) => {
             <View style={styles.avatarRow}>
               <Avatar
                 uri={avatarUri}
-                initials={user?.avatarInitials ?? 'AK'}
+                initials={user?.avatarInitials ?? 'U'}
                 color={user?.avatarColor ?? theme.colors.primary}
                 size={68}
               />

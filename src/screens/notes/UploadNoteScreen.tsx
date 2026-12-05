@@ -57,8 +57,8 @@ export const UploadNoteScreen: React.FC<Props> = ({ route, navigation }) => {
   const [pageCount, setPageCount] = useState(1);
 
   const [title, setTitle] = useState('');
-  const [selectedSubjectId, setSelectedSubjectId] = useState('sub_mech');
-  const [selectedSemesterId, setSelectedSemesterId] = useState('sem_4');
+  const [selectedSubjectId, setSelectedSubjectId] = useState('');
+  const [selectedSemesterId, setSelectedSemesterId] = useState('');
   const [showSubDropdown, setShowSubDropdown] = useState(false);
   const [showSemDropdown, setShowSemDropdown] = useState(false);
 
@@ -78,6 +78,10 @@ export const UploadNoteScreen: React.FC<Props> = ({ route, navigation }) => {
       ]);
       setSubjects(subs);
       setSemesters(sems);
+      if (!editNoteId) {
+        if (subs.length > 0) setSelectedSubjectId(subs[0].id);
+        if (sems.length > 0) setSelectedSemesterId(sems[0].id);
+      }
 
       if (editNoteId && user) {
         const existing = await Repository.getNoteById(editNoteId, user.id);
@@ -417,7 +421,7 @@ export const UploadNoteScreen: React.FC<Props> = ({ route, navigation }) => {
               <TextInput
                 value={tagInput}
                 onChangeText={setTagInput}
-                placeholder="Add topic tag (e.g. Carnot Cycle)"
+                placeholder="Add topic tag"
                 placeholderTextColor={theme.colors.textMuted}
                 onSubmitEditing={handleAddTag}
                 style={[

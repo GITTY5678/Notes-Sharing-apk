@@ -22,8 +22,8 @@ type Props = NativeStackScreenProps<RootStackParamList, 'Login'>;
 export const LoginScreen: React.FC<Props> = ({ navigation }) => {
   const theme = useTheme();
   const { setUser } = useApp();
-  const [identifier, setIdentifier] = useState('arun.kumar@iitb.ac.in');
-  const [password, setPassword] = useState('NoteNest@123');
+  const [identifier, setIdentifier] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -45,20 +45,6 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
       navigation.replace('MainTabs');
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Unable to sign in.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleDemoGoogle = async () => {
-    setError('');
-    setLoading(true);
-    try {
-      const demoUser = await Repository.loginDemoGoogle();
-      setUser(demoUser);
-      navigation.replace('MainTabs');
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Demo login failed.');
     } finally {
       setLoading(false);
     }
@@ -94,7 +80,7 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
               onChangeText={setIdentifier}
               autoCapitalize="none"
               keyboardType="email-address"
-              placeholder="e.g. arun.kumar@iitb.ac.in"
+              placeholder="Enter your college email"
             />
 
             <View style={styles.passHeader}>
@@ -137,58 +123,6 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
               onPress={handleSignIn}
               style={{ marginTop: 6 }}
             />
-
-            <View style={styles.dividerRow}>
-              <View style={[styles.dividerLine, { backgroundColor: theme.colors.border }]} />
-              <Text style={[styles.dividerText, { color: theme.colors.textMuted }]}>
-                or continue with
-              </Text>
-              <View style={[styles.dividerLine, { backgroundColor: theme.colors.border }]} />
-            </View>
-
-            <TouchableOpacity
-              activeOpacity={0.82}
-              onPress={handleDemoGoogle}
-              style={[
-                styles.googleBtn,
-                { backgroundColor: theme.colors.inputBg, borderColor: theme.colors.border },
-              ]}>
-              <Text style={styles.googleG}>G</Text>
-              <Text style={[styles.googleText, { color: theme.colors.text }]}>
-                Continue with Demo Campus Account
-              </Text>
-            </TouchableOpacity>
-            <Text style={[styles.localNotice, { color: theme.colors.textMuted }]}>
-              Local/offline mode active • Credentials stored securely on this device
-            </Text>
-          </Card>
-
-          {/* Live campus strip */}
-          <Card style={styles.liveCard}>
-            <View style={styles.liveAvatars}>
-              {['AK', 'SM', 'PD'].map((init, idx) => (
-                <View
-                  key={init}
-                  style={[
-                    styles.liveDot,
-                    {
-                      backgroundColor: ['#3A2FD0', '#7C3AED', '#F59E0B'][idx],
-                      marginLeft: idx === 0 ? 0 : -8,
-                    },
-                  ]}>
-                  <Text style={styles.liveDotText}>{init}</Text>
-                </View>
-              ))}
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.liveTitle, { color: theme.colors.text }]}>
-                3,420+ students active now
-              </Text>
-              <Text style={[styles.liveSub, { color: theme.colors.textSecondary }]}>
-                Sharing Semester IV & VII notes & solvers
-              </Text>
-            </View>
-            <Text style={[styles.liveBadge, { color: theme.colors.primary }]}>● LIVE</Text>
           </Card>
 
           <TouchableOpacity

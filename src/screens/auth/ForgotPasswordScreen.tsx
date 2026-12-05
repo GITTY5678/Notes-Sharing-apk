@@ -24,8 +24,7 @@ type Props = NativeStackScreenProps<RootStackParamList, 'ForgotPassword'>;
 export const ForgotPasswordScreen: React.FC<Props> = ({ navigation }) => {
   const theme = useTheme();
   const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [email, setEmail] = useState('arun.kumar@iitb.ac.in');
-  const [generatedOtp, setGeneratedOtp] = useState('482916');
+  const [email, setEmail] = useState('');
   const [otpInput, setOtpInput] = useState('');
   const [countdown, setCountdown] = useState(45);
   const [newPassword, setNewPassword] = useState('');
@@ -47,50 +46,38 @@ export const ForgotPasswordScreen: React.FC<Props> = ({ navigation }) => {
       setError('Please enter your registered campus email.');
       return;
     }
-    if (isSupabaseConfigured) {
-      setLoading(true);
-      try {
-        await Repository.sendPasswordResetEmail(email);
-        setOtpInput('');
-        setCountdown(45);
-        setStep(2);
-      } catch (e: unknown) {
-        setError(e instanceof Error ? e.message : 'Unable to send reset email.');
-      } finally {
-        setLoading(false);
-      }
+    if (!isSupabaseConfigured) {
+      setError('Configure Supabase in .env to send password reset emails.');
       return;
     }
-    const code = String(Math.floor(100000 + Math.random() * 900000));
-    setGeneratedOtp(code);
-    setOtpInput('');
-    setCountdown(45);
-    setStep(2);
+    setLoading(true);
+    try {
+      await Repository.sendPasswordResetEmail(email);
+      setOtpInput('');
+      setCountdown(45);
+      setStep(2);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Unable to send reset email.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleVerifyOtp = async () => {
     setError('');
-    if (isSupabaseConfigured) {
-      if (otpInput.trim().length < 6) {
-        setError('Enter the 6-digit recovery code sent to your email.');
-        return;
-      }
-      setLoading(true);
-      try {
-        await Repository.verifyRecoveryOtp(email, otpInput);
-        setStep(3);
-      } catch (e: unknown) {
-        setError(e instanceof Error ? e.message : 'Invalid or expired verification code.');
-      } finally {
-        setLoading(false);
-      }
+    if (otpInput.trim().length < 6) {
+      setError('Enter the 6-digit recovery code sent to your email.');
       return;
     }
-    if (otpInput.trim() !== generatedOtp) {
-      setError(`Invalid verification code. Enter the demo code ${generatedOtp}.`);
-      return;
+    setLoading(true);
+    try {
+      await Repository.verifyRecoveryOtp(email, otpInput);
+      setStep(3);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Invalid or expired verification code.');
+    } finally {
+      setLoading(false);
     }
-    setStep(3);
   };
 
   const handleResetPassword = async () => {
@@ -204,7 +191,7 @@ export const ForgotPasswordScreen: React.FC<Props> = ({ navigation }) => {
                 onChangeText={setEmail}
                 autoCapitalize="none"
                 keyboardType="email-address"
-                placeholder="arun.kumar@iitb.ac.in"
+                placeholder="you@university.edu"
               />
               {error ? <Text style={[styles.err, { color: theme.colors.danger }]}>{error}</Text> : null}
               <PrimaryButton title="Send Verification Code" iconRight="arrow-right" onPress={handleRequestCode} />
@@ -226,15 +213,6 @@ export const ForgotPasswordScreen: React.FC<Props> = ({ navigation }) => {
                   </Text>
                 </TouchableOpacity>
               </View>
-
-              {!isSupabaseConfigured && (
-                <View style={[styles.demoOtpBanner, { backgroundColor: theme.colors.warningSoft }]}>
-                  <Icon name="sparkles" size={15} color={theme.colors.warning} />
-                  <Text style={{ color: theme.colors.text, fontSize: 12, flex: 1 }}>
-                    Local Mode Demo OTP: <Text style={{ fontWeight: '800' }}>{generatedOtp}</Text>
-                  </Text>
-                </View>
-              )}
 
               <TextInput
                 value={otpInput}

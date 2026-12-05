@@ -41,8 +41,8 @@ export const AIQuizSimplifierScreen: React.FC<Props> = ({ route, navigation }) =
   const [simplifyMode, setSimplifyMode] = useState<'eli5' | 'bullets' | 'formulas'>('eli5');
 
   const loadQuiz = useCallback(async () => {
-    const uid = user?.id ?? 'user_arun';
-    const all = await Repository.getNotes(uid);
+    const uid = user?.id ?? '';
+    const all = uid ? await Repository.getNotes(uid) : [];
     const chosen =
       (route.params?.noteId ? all.find(n => n.id === route.params?.noteId) : null) ??
       all[0] ??

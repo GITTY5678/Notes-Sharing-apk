@@ -47,10 +47,10 @@ export const AIFlashcardsScreen: React.FC<Props> = ({ route, navigation }) => {
   const [newFormula, setNewFormula] = useState('');
 
   const loadDeck = useCallback(async (noteId?: string) => {
-    const uid = user?.id ?? 'user_arun';
+    const uid = user?.id ?? '';
     const [allNotes, deck] = await Promise.all([
-      Repository.getNotes(uid),
-      Repository.getFlashcards(uid, noteId),
+      uid ? Repository.getNotes(uid) : Promise.resolve([]),
+      uid ? Repository.getFlashcards(uid, noteId) : Promise.resolve([]),
     ]);
     setNotes(allNotes);
     const chosen = (noteId ? allNotes.find(n => n.id === noteId) : allNotes[0]) ?? null;

@@ -37,8 +37,8 @@ export const AICopilotHubScreen: React.FC<Props> = ({ route, navigation }) => {
   const [thinking, setThinking] = useState(false);
 
   const loadNotes = useCallback(async () => {
-    const uid = user?.id ?? 'user_arun';
-    const all = await Repository.getNotes(uid);
+    const uid = user?.id ?? '';
+    const all = uid ? await Repository.getNotes(uid) : [];
     setNotes(all);
     const chosen =
       (route.params?.noteId ? all.find(n => n.id === route.params?.noteId) : null) ??
@@ -238,11 +238,17 @@ export const AICopilotHubScreen: React.FC<Props> = ({ route, navigation }) => {
           {/* Quick Prompt Chips */}
           <ScrollView horizontal showsHorizontalScrollIndicator={false}>
             <View style={{ flexDirection: 'row', gap: 8 }}>
-              {[
-                'Why is the Carnot cycle maximum efficiency?',
-                'Explain Clausius inequality & entropy',
-                'Summarize key exam tips from this note',
-              ].map(q => (
+              {(activeNote
+                ? [
+                    `Summarize key exam tips from ${activeNote.title}`,
+                    `Explain main concepts in ${activeNote.subjectName}`,
+                    `List important definitions in this note`,
+                  ]
+                : [
+                    'Summarize key exam tips from my notes',
+                    'List important definitions',
+                  ]
+              ).map(q => (
                 <TouchableOpacity
                   key={q}
                   onPress={() => sendPrompt(q)}

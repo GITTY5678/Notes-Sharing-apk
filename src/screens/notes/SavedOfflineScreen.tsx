@@ -42,12 +42,12 @@ export const SavedOfflineScreen: React.FC = () => {
   const [deleteTarget, setDeleteTarget] = useState<{ note: Note; mode: 'bookmark' | 'offline' } | null>(null);
 
   const loadData = useCallback(async () => {
-    const uid = user?.id ?? 'user_arun';
+    const uid = user?.id ?? '';
     const [bms, offs, plan, storage] = await Promise.all([
-      Repository.getBookmarkedNotes(uid),
-      Repository.getOfflineNotes(uid),
+      uid ? Repository.getBookmarkedNotes(uid) : Promise.resolve([]),
+      uid ? Repository.getOfflineNotes(uid) : Promise.resolve([]),
       Repository.getExamPlan(),
-      NoteNestNative.getStorageInfo().catch(() => ({ freeBytes: 1_288_490_188, offlineBytes: 0, offlineCount: 0 })),
+      NoteNestNative.getStorageInfo().catch(() => ({ freeBytes: 0, offlineBytes: 0, offlineCount: 0 })),
     ]);
     setBookmarked(bms);
     setOfflineNotes(offs);
@@ -225,64 +225,61 @@ export const SavedOfflineScreen: React.FC = () => {
         ) : null}
 
         {/* Mid-Sem Exam Plan Card */}
-        <Card style={styles.planCard}>
-          <View style={styles.planHeader}>
-            <View>
-              <Text style={[styles.planBadge, { color: theme.colors.warning }]}>
-                TARGETED REVISION
-              </Text>
-              <Text style={[styles.planTitle, { color: theme.colors.text }]}>
-                Mid-Sem Exam Plan
-              </Text>
+        {examPlan.length > 0 && (
+          <Card style={styles.planCard}>
+            <View style={styles.planHeader}>
+              <View>
+                <Text style={[styles.planBadge, { color: theme.colors.warning }]}>
+                  TARGETED REVISION
+                </Text>
+                <Text style={[styles.planTitle, { color: theme.colors.text }]}>
+                  Study Plan
+                </Text>
+              </View>
             </View>
-            <Pill
-              label="Countdown: 3 Days"
-              bg={theme.colors.warningSoft}
-              color={theme.colors.warning}
-            />
-          </View>
 
-          {examPlan.map(item => {
-            const done = item.status === 'done';
-            return (
-              <TouchableOpacity
-                key={item.id}
-                onPress={() => handleTogglePlan(item.id)}
-                style={[
-                  styles.planItem,
-                  {
-                    backgroundColor: theme.colors.bg,
-                    borderColor: item.status === 'today' ? theme.colors.primary : theme.colors.border,
-                  },
-                ]}>
-                <Icon
-                  name={done ? 'check-circle' : 'clock'}
-                  size={18}
-                  color={done ? theme.colors.success : theme.colors.primary}
-                />
-                <View style={{ flex: 1 }}>
-                  <Text
-                    style={{
-                      color: theme.colors.text,
-                      fontWeight: '700',
-                      fontSize: 13,
-                      textDecorationLine: done ? 'line-through' : 'none',
-                    }}>
-                    {item.dayLabel}: {item.title}
-                  </Text>
-                  <Text style={{ color: theme.colors.textMuted, fontSize: 11, marginTop: 2 }}>
-                    {item.subtitle}
-                  </Text>
-                </View>
-                <Pill
-                  label={done ? 'Done' : item.status === 'today' ? 'Today' : 'Queued'}
-                  bg={done ? theme.colors.successSoft : theme.colors.primarySoft}
-                  color={done ? theme.colors.success : theme.colors.primary}
-                />
-              </TouchableOpacity>
-            );
-          })}
-        </Card>
+            {examPlan.map(item => {
+              const done = item.status === 'done';
+              return (
+                <TouchableOpacity
+                  key={item.id}
+                  onPress={() => handleTogglePlan(item.id)}
+                  style={[
+                    styles.planItem,
+                    {
+                      backgroundColor: theme.colors.bg,
+                      borderColor: item.status === 'today' ? theme.colors.primary : theme.colors.border,
+                    },
+                  ]}>
+                  <Icon
+                    name={done ? 'check-circle' : 'clock'}
+                    size={18}
+                    color={done ? theme.colors.success : theme.colors.primary}
+                  />
+                  <View style={{ flex: 1 }}>
+                    <Text
+                      style={{
+                        color: theme.colors.text,
+                        fontWeight: '700',
+                        fontSize: 13,
+                        textDecorationLine: done ? 'line-through' : 'none',
+                      }}>
+                      {item.dayLabel}: {item.title}
+                    </Text>
+                    <Text style={{ color: theme.colors.textMuted, fontSize: 11, marginTop: 2 }}>
+                      {item.subtitle}
+                    </Text>
+                  </View>
+                  <Pill
+                    label={done ? 'Done' : item.status === 'today' ? 'Today' : 'Queued'}
+                    bg={done ? theme.colors.successSoft : theme.colors.primarySoft}
+                    color={done ? theme.colors.success : theme.colors.primary}
+                  />
+                </TouchableOpacity>
+              );
+            })}
+          </Card>
+        )}
       </ScrollView>
 
       <ConfirmModal

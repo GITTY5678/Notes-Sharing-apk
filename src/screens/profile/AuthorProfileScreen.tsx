@@ -39,7 +39,7 @@ export const AuthorProfileScreen: React.FC<Props> = ({ route, navigation }) => {
   const [loading, setLoading] = useState(true);
 
   const loadAuthor = useCallback(async () => {
-    const viewerId = user?.id ?? 'user_arun';
+    const viewerId = user?.id ?? '';
     const [a, authoredNotes, following] = await Promise.all([
       Repository.getUserById(authorId),
       Repository.getNotesByAuthor(authorId, viewerId),

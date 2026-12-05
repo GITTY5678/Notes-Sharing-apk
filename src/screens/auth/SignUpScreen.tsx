@@ -131,7 +131,7 @@ export const SignUpScreen: React.FC<Props> = ({ navigation }) => {
               leftIcon="user"
               value={fullName}
               onChangeText={setFullName}
-              placeholder="e.g. Arun Kumar"
+              placeholder="Enter your full name"
             />
 
             <TextField

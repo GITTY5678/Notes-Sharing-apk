@@ -172,7 +172,7 @@ export const ProfileSettingsScreen: React.FC = () => {
           <TouchableOpacity onPress={() => navigation.navigate('EditProfile')}>
             <Avatar
               uri={user?.avatarUri}
-              initials={user?.avatarInitials ?? 'AK'}
+              initials={user?.avatarInitials ?? 'U'}
               color={user?.avatarColor ?? theme.colors.primary}
               size={84}
             />
@@ -183,7 +183,7 @@ export const ProfileSettingsScreen: React.FC = () => {
 
           <View style={styles.nameRow}>
             <Text style={[styles.name, { color: theme.colors.text }]}>
-              {user?.fullName ?? 'Arun Kumar'}
+              {user?.fullName ?? 'Student'}
             </Text>
             {user?.isVerified && <Icon name="check-circle" size={16} color={theme.colors.warning} />}
           </View>
@@ -211,7 +211,7 @@ export const ProfileSettingsScreen: React.FC = () => {
             <Card style={styles.statCard}>
               <Icon name="zap" size={16} color={theme.colors.warning} />
               <Text style={[styles.statVal, { color: theme.colors.text }]}>
-                {user?.karmaPoints ?? 850}
+                {user?.karmaPoints ?? 0}
               </Text>
               <Text style={styles.statLbl}>KARMA PTS</Text>
             </Card>

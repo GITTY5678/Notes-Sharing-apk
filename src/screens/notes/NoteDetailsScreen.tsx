@@ -54,7 +54,7 @@ export const NoteDetailsScreen: React.FC<Props> = ({ route, navigation }) => {
   const [selectedStars, setSelectedStars] = useState(5);
 
   const loadNote = useCallback(async () => {
-    const uid = user?.id ?? 'user_arun';
+    const uid = user?.id ?? '';
     const loaded = await Repository.getNoteById(noteId, uid);
     setNote(loaded);
     if (loaded) {

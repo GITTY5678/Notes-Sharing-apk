@@ -242,20 +242,8 @@ export const Repository = {
     const user = mapUserRow(rows[0]);
     const hashed = hashLocalPassword(password);
     if (user.passwordHash !== hashed) {
-      throw new Error('Incorrect password. For demo account arun.kumar@iitb.ac.in use NoteNest@123.');
+      throw new Error('Incorrect password. Please check your credentials and try again.');
     }
-    await NoteNestNative.secureSet(SESSION_KEY, user.id);
-    return user;
-  },
-
-  async loginDemoGoogle(): Promise<User> {
-    await initializeDatabase();
-    if (isSupabaseConfigured) {
-      throw new Error('Supabase Auth is active. Please sign in with your registered email and password.');
-    }
-    const rows = await NoteNestNative.dbQuery('SELECT * FROM users WHERE id = ?', ['user_arun']);
-    if (rows.length === 0) throw new Error('Demo user not available');
-    const user = mapUserRow(rows[0]);
     await NoteNestNative.secureSet(SESSION_KEY, user.id);
     return user;
   },
@@ -1134,8 +1122,8 @@ export const Repository = {
       }
     }
     const sql = noteId
-      ? 'SELECT * FROM flashcards WHERE (user_id = ? OR user_id = "user_arun") AND note_id = ? ORDER BY created_at DESC'
-      : 'SELECT * FROM flashcards WHERE (user_id = ? OR user_id = "user_arun") ORDER BY created_at DESC';
+      ? 'SELECT * FROM flashcards WHERE user_id = ? AND note_id = ? ORDER BY created_at DESC'
+      : 'SELECT * FROM flashcards WHERE user_id = ? ORDER BY created_at DESC';
     const params = noteId ? [userId, noteId] : [userId];
     const rows = await NoteNestNative.dbQuery(sql, params);
     return rows.map(r => ({
@@ -1293,118 +1281,66 @@ export const Repository = {
   },
 
   getQuizQuestionsForNote(note: Note): QuizQuestion[] {
-    if (note.id === 'note_thermo_unit3' || note.subjectId === 'sub_mech') {
-      return [
-        {
-          id: 'q1',
-          topicTag: 'Carnot Cycle',
-          question: 'In an ideal Carnot engine operating between temperatures TH = 600 K and TC = 300 K, what is the maximum thermal efficiency?',
-          diagramLabel: 'Hot Reservoir (600 K) → Cold Reservoir (300 K) • Ideal Reversible Cycle',
-          options: ['25%', '50%', '66.7%', '75%'],
-          correctIndex: 1,
-          formula: 'η = 1 - (TC / TH) = 1 - (300 / 600) = 0.50 → 50%',
-          explanation: 'A Carnot engine achieves the theoretical maximum efficiency determined solely by the absolute temperatures of the hot and cold reservoirs.',
-          keyTakeaway: 'Temperatures MUST always be measured in Kelvin. A wider spread between reservoirs produces greater work extraction.',
-          eli5Analogy: 'Think of a waterfall: the higher the drop from top (TH) to bottom (TC), the more energy the waterwheel can capture!',
-        },
-        {
-          id: 'q2',
-          topicTag: 'Clausius Inequality',
-          question: 'For an internally reversible thermodynamic cycle, what is the value of the cyclic integral ∮(δQ / T)?',
-          options: ['Strictly positive (> 0)', 'Always equals 0', 'Strictly negative (< 0)', 'Depends on working fluid'],
-          correctIndex: 1,
-          formula: '∮ (δQ / T)_rev = 0',
-          explanation: 'Clausius inequality states ∮(δQ / T) ≤ 0, with equality holding strictly for internally reversible cycles.',
-          keyTakeaway: 'If ∮(δQ / T) > 0, the cycle violates the Second Law and is physically impossible.',
-          eli5Analogy: 'Walking around a closed loop on a hill brings you back to the exact same elevation (net entropy change = 0) if there is no friction!',
-        },
-        {
-          id: 'q3',
-          topicTag: 'Carnot Processes',
-          question: 'Which pair of processes makes up the ideal Carnot cycle?',
-          options: [
-            'Two isobaric & two isochoric',
-            'Two isothermal & two adiabatic',
-            'Two isentropic & two isobaric',
-            'One isothermal & three polytropic',
-          ],
-          correctIndex: 1,
-          formula: 'Isothermal (T = const) + Adiabatic (δQ = 0)',
-          explanation: 'Heat is transferred reversibly at constant temperatures TH and TC, while temperature changes occur reversibly without heat transfer (adiabatically).',
-          keyTakeaway: 'All four processes in a Carnot cycle are internally reversible, preventing entropy generation.',
-          eli5Analogy: 'Heat enters gently at one steady temperature, expands with insulated walls, exits gently at a lower steady temperature, and compresses back.',
-        },
-        {
-          id: 'q4',
-          topicTag: 'Entropy Principle',
-          question: 'What happens to the total entropy of an isolated system during a real (irreversible) process?',
-          options: ['It decreases', 'It stays constant', 'It increases (ΔS > 0)', 'It becomes zero'],
-          correctIndex: 2,
-          formula: 'ΔS_universe = ΔS_sys + ΔS_surr > 0',
-          explanation: 'Friction, unrestrained expansion, and heat transfer across finite temperature differences all generate positive entropy.',
-          keyTakeaway: 'Entropy is not conserved — it is generated in every real process.',
-          eli5Analogy: 'Like a drop of ink spreading in water: it naturally disperses and never spontaneously gathers back into a neat drop.',
-        },
-        {
-          id: 'q5',
-          topicTag: 'Exam Numerical',
-          question: 'If a Carnot engine operates between 327°C and 27°C, what is its efficiency?',
-          options: ['91.7%', '50%', '45%', '60%'],
-          correctIndex: 1,
-          formula: 'TH = 327+273 = 600 K, TC = 27+273 = 300 K → η = 50%',
-          explanation: 'Converting Celsius to Kelvin gives 600 K and 300 K, yielding η = 1 - 300/600 = 50%.',
-          keyTakeaway: 'Never plug °C directly! 1 - 27/327 = 91.7% is the classic exam trap.',
-          eli5Analogy: 'Celsius is just a shifted ruler; Kelvin measures true thermal height from absolute zero.',
-        },
-      ];
-    }
+    const sections = (note.contentBody || note.description)
+      .split('## ')
+      .map(s => s.trim())
+      .filter(Boolean);
 
-    // Dynamic questions tailored to any other selected note
-    return [
+    const primaryTopic = note.tags[0] || note.subjectName;
+    const secondaryTopic = note.tags[1] || 'Core Concepts';
+
+    const generated: QuizQuestion[] = [
       {
-        id: 'dq1',
-        topicTag: note.subjectName,
-        question: `Which primary topic is covered in "${note.title}"?`,
+        id: `${note.id}_q1`,
+        topicTag: primaryTopic,
+        question: `Which subject area does "${note.title}" belong to?`,
         options: [
-          note.tags[0] || note.subjectName,
-          'Medieval Art History',
-          'Astrophysics Orbital Mechanics',
-          'Organic Polymer Naming',
+          note.subjectName,
+          'Unrelated Elective',
+          'General Administration',
+          'Campus Guidelines',
         ],
         correctIndex: 0,
         formula: `${note.subjectCode} • ${note.semesterName}`,
-        explanation: `This study material focuses on ${note.tags.join(', ') || note.subjectName} for ${note.semesterName}.`,
-        keyTakeaway: note.description,
-        eli5Analogy: `Break "${note.title}" into small building blocks: first master the definitions, then practice one solved example.`,
+        explanation: `"${note.title}" is categorized under ${note.subjectName} (${note.semesterName}).`,
+        keyTakeaway: note.description || `Review the core sections of ${note.title}.`,
+        eli5Analogy: `Organizing your revision by ${note.subjectName} topics keeps related definitions and formulas connected.`,
       },
       {
-        id: 'dq2',
-        topicTag: note.tags[1] || 'Core Theory',
-        question: `What is the best exam revision strategy for ${note.subjectName} (${note.subjectCode})?`,
+        id: `${note.id}_q2`,
+        topicTag: secondaryTopic,
+        question: `Which topic tag is directly associated with "${note.title}"?`,
         options: [
-          'Memorize page numbers only',
-          'Derive core equations & verify boundary conditions',
-          'Skip units and assumptions',
-          'Ignore solved numericals',
+          primaryTopic,
+          'Unlisted Topic A',
+          'Unlisted Topic B',
+          'Unlisted Topic C',
         ],
-        correctIndex: 1,
-        formula: 'Active Recall + Spaced Repetition',
-        explanation: 'Understanding assumptions and verifying units prevents the most common exam mistakes.',
-        keyTakeaway: 'Always check dimensions, edge cases, and assumptions in every derivation.',
-        eli5Analogy: 'Learning formulas without assumptions is like using a map without checking which direction is North.',
+        correctIndex: 0,
+        formula: `Tags: ${note.tags.join(', ') || note.subjectName}`,
+        explanation: `This study material focuses on ${note.tags.join(', ') || note.subjectName}.`,
+        keyTakeaway: sections[0]?.split('\n').slice(1).join(' ').slice(0, 180) || note.description,
+        eli5Analogy: `Focus on mastering "${primaryTopic}" first, then connect it to the rest of the note.`,
       },
       {
-        id: 'dq3',
-        topicTag: 'Application',
-        question: `How many pages of verified revision material are packaged in "${note.title}"?`,
-        options: [`${note.pageCount} pages`, '200 pages', '1 page only', '500 pages'],
+        id: `${note.id}_q3`,
+        topicTag: 'Study Metadata',
+        question: `What file format and length does "${note.title}" have?`,
+        options: [
+          `${note.format} • ${note.pageCount} ${note.pageCount === 1 ? 'page' : 'pages'}`,
+          'Audio • 120 minutes',
+          'Video • 45 minutes',
+          'Spreadsheet • 99 sheets',
+        ],
         correctIndex: 0,
-        formula: `Format: ${note.format} • ${note.pageCount} pgs`,
-        explanation: `This note contains ${note.pageCount} curated pages shared by ${note.authorName}.`,
-        keyTakeaway: 'Download this note offline to review anytime without mobile data.',
-        eli5Analogy: 'A compact, focused study pack beats a 900-page textbook the night before exams!',
+        formula: `Format: ${note.format} (${note.pageCount} pgs)`,
+        explanation: `This note is stored as ${note.format} with ${note.pageCount} ${note.pageCount === 1 ? 'page' : 'pages'}.`,
+        keyTakeaway: 'Download this note offline to study without an active internet connection.',
+        eli5Analogy: 'Keeping your uploaded notes downloaded locally ensures uninterrupted exam revision.',
       },
     ];
+
+    return generated;
   },
 
   // --- AI Study Copilot (Local Study Engine + Optional Configurable Live API) ---
@@ -1451,31 +1387,13 @@ export const Repository = {
       }
     }
 
-    // Honest Local Study Engine grounded in the note's text
+    // Local Study Engine grounded strictly in the selected note's text
     const q = prompt.toLowerCase();
     const lines = (note.contentBody || note.description)
       .split('\n')
       .map(l => l.trim())
       .filter(Boolean);
 
-    if (q.includes('carnot') || q.includes('efficiency') || q.includes('maximum')) {
-      return {
-        text: 'Because all four processes in a Carnot cycle are completely reversible with zero entropy generation from friction, turbulence, or unrestrained expansion, no heat engine between TH and TC can exceed its efficiency. Remember to always convert °C to Kelvin!',
-        formula: 'η_rev = 1 - (TC / TH)',
-        citation: `Local Engine • ${note.subjectCode}`,
-        mode: 'local_engine',
-      };
-    }
-    if (q.includes('entropy') || q.includes('clausius')) {
-      return {
-        text: 'Clausius Inequality states that the cyclic integral of δQ/T is ≤ 0 for any cycle. Equality (= 0) holds for reversible cycles, while real irreversible processes generate positive entropy (ΔS_universe > 0).',
-        formula: '∮ (δQ / T) ≤ 0  |  dS = δQ_rev / T',
-        citation: `Local Engine • ${note.subjectCode}`,
-        mode: 'local_engine',
-      };
-    }
-
-    // Match relevant lines from the note body
     const keywords = q.split(/\s+/).filter(w => w.length > 3);
     const matched = lines.filter(l => keywords.some(k => l.toLowerCase().includes(k)));
     const formulaLine = lines.find(l => l.includes('=') || l.includes('O('));
@@ -1484,7 +1402,9 @@ export const Repository = {
       .join(' ');
 
     return {
-      text: `Grounded in "${note.title}": ${snippet}`,
+      text: snippet
+        ? `Grounded in "${note.title}": ${snippet}`
+        : `No additional text found inside "${note.title}". Configure a Live AI API in Profile & Settings for deeper Q&A.`,
       formula: formulaLine,
       citation: `Local Engine • ${note.subjectCode}`,
       mode: 'local_engine',
