@@ -107,14 +107,21 @@ export const AIFlashcardsScreen: React.FC<Props> = ({ route, navigation }) => {
 
   const handleAutoGenerate = async () => {
     if (!user || !selectedNote) return;
-    const created = await Repository.generateFlashcardsFromNote(user.id, selectedNote);
-    await loadDeck(selectedNote.id);
-    setCurrentIndex(0);
-    setFlipped(false);
-    Alert.alert(
-      'Flashcards Generated',
-      `Created ${created.length} new flashcards from "${selectedNote.title}".`
-    );
+    try {
+      const created = await Repository.generateFlashcardsFromNote(user.id, selectedNote);
+      await loadDeck(selectedNote.id);
+      setCurrentIndex(0);
+      setFlipped(false);
+      Alert.alert(
+        'Flashcards Generated',
+        `Created ${created.length} source-verified flashcards from "${selectedNote.title}".`
+      );
+    } catch (e: unknown) {
+      Alert.alert(
+        'Extraction Notice',
+        e instanceof Error ? e.message : 'Unable to extract concepts from this note.'
+      );
+    }
   };
 
   const handleCreateCustom = async () => {

@@ -202,10 +202,20 @@ export interface AiChatMessage {
   timestamp: string;
 }
 
+export type SearchSuggestionCategory = 'author' | 'topic' | 'subject' | 'note';
+
+export interface SearchSuggestion {
+  category: SearchSuggestionCategory;
+  id: string;
+  label: string;
+  subtitle?: string;
+}
+
 export interface SearchFilters {
   query: string;
   subjectId: string | null;
   semesterId: string | null;
+  authorId?: string | null;
   format: NoteFormat | null;
   sortBy: 'relevant' | 'rating' | 'downloads' | 'newest';
 }

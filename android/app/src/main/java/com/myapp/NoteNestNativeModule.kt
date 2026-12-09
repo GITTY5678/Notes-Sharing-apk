@@ -32,6 +32,9 @@ import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.bridge.ReadableType
 import com.facebook.react.bridge.WritableArray
 import com.facebook.react.bridge.WritableMap
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.text.PDFTextStripper
 import java.io.File
 import java.io.FileOutputStream
 import java.security.KeyStore
@@ -641,6 +644,37 @@ class NoteNestNativeModule(private val reactContext: ReactApplicationContext) :
     } catch (e: Exception) {
       promise.reject("READ_BASE64_ERROR", e.message, e)
     }
+  }
+
+  @ReactMethod
+  fun extractPdfText(filePath: String, promise: Promise) {
+    Thread {
+      try {
+        val cleanPath = filePath.removePrefix("file://")
+        val file = File(cleanPath)
+        if (!file.exists()) {
+          promise.reject("FILE_NOT_FOUND", "PDF file not found at: $cleanPath")
+          return@Thread
+        }
+        PDFBoxResourceLoader.init(reactContext)
+        PDDocument.load(file).use { doc ->
+          val pageCount = doc.numberOfPages
+          val stripper = PDFTextStripper().apply {
+            sortByPosition = true
+          }
+          val rawText = stripper.getText(doc) ?: ""
+          val trimmed = rawText.replace(Regex("[ \\t]+"), " ").replace(Regex("\\n{3,}"), "\n\n").trim()
+          val capped = if (trimmed.length > 60000) trimmed.substring(0, 60000) else trimmed
+          val map = Arguments.createMap()
+          map.putString("text", capped)
+          map.putInt("pageCount", pageCount)
+          map.putBoolean("isScanned", capped.length < 25)
+          promise.resolve(map)
+        }
+      } catch (e: Exception) {
+        promise.reject("PDF_TEXT_EXTRACT_ERROR", e.message, e)
+      }
+    }.start()
   }
 
   @ReactMethod

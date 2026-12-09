@@ -3,10 +3,12 @@ import { NoteNestNative } from '../native/NoteNestNative';
 import { authRepository } from '../repositories/authRepository';
 import { notesRepository } from '../repositories/notesRepository';
 import { profileRepository } from '../repositories/profileRepository';
+import { aiStudyService } from '../services/aiStudyService';
 import { flashcardService } from '../services/flashcardService';
 import { notificationService } from '../services/notificationService';
 import { preferenceService } from '../services/preferenceService';
 import { quizService } from '../services/quizService';
+import { searchService } from '../services/searchService';
 import {
   ExamPlanItem,
   Flashcard,
@@ -616,6 +618,10 @@ export const Repository = {
       where.push('n.semester_id = ?');
       params.push(filters.semesterId);
     }
+    if (filters.authorId) {
+      where.push('n.author_id = ?');
+      params.push(filters.authorId);
+    }
     if (filters.format) {
       where.push('n.format = ?');
       params.push(filters.format);
@@ -629,6 +635,10 @@ export const Repository = {
     const sql = `${NOTE_SELECT_BASE} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY ${orderBy}`;
     const rows = await NoteNestNative.dbQuery(sql, params);
     return rows.map(mapNoteRow);
+  },
+
+  async getSearchSuggestions(query: string, limit = 12) {
+    return searchService.getSuggestions(query, limit);
   },
 
   async getNotesByAuthor(authorId: string, viewerUserId: string): Promise<Note[]> {
@@ -1214,24 +1224,20 @@ export const Repository = {
   },
 
   async generateFlashcardsFromNote(userId: string, note: Note): Promise<Flashcard[]> {
-    const sections = (note.contentBody || note.description)
-      .split('## ')
-      .map(s => s.trim())
-      .filter(Boolean);
+    const res = await aiStudyService.generateContextualFlashcards(note, 6);
+    if (!res.ok) {
+      throw new Error(res.errorMessage ?? 'Unable to extract concepts from this note.');
+    }
     const created: Flashcard[] = [];
-    for (const sec of sections.slice(0, 3)) {
-      const lines = sec.split('\n').map(l => l.trim()).filter(Boolean);
-      const heading = lines[0] || note.title;
-      const body = lines.slice(1).join(' ') || note.description;
-      const formulaLine = lines.find(l => l.includes('=') || l.includes('O(')) ?? '';
+    for (const card of res.cards) {
       const fc = await this.createFlashcard({
         userId,
         noteId: note.id,
-        tag: note.subjectCode || 'AUTO SYNTHESIZED',
-        question: `Explain the core principle of "${heading}" from ${note.title}.`,
-        hint: `Focus on ${note.tags[0] || note.subjectName} definitions and equations.`,
-        answer: body.slice(0, 260),
-        formula: formulaLine || undefined,
+        tag: card.tag,
+        question: card.question,
+        hint: card.hint,
+        answer: card.answer,
+        formula: card.formula,
       });
       created.push(fc);
     }
@@ -1280,134 +1286,20 @@ export const Repository = {
     }));
   },
 
-  getQuizQuestionsForNote(note: Note): QuizQuestion[] {
-    const sections = (note.contentBody || note.description)
-      .split('## ')
-      .map(s => s.trim())
-      .filter(Boolean);
-
-    const primaryTopic = note.tags[0] || note.subjectName;
-    const secondaryTopic = note.tags[1] || 'Core Concepts';
-
-    const generated: QuizQuestion[] = [
-      {
-        id: `${note.id}_q1`,
-        topicTag: primaryTopic,
-        question: `Which subject area does "${note.title}" belong to?`,
-        options: [
-          note.subjectName,
-          'Unrelated Elective',
-          'General Administration',
-          'Campus Guidelines',
-        ],
-        correctIndex: 0,
-        formula: `${note.subjectCode} • ${note.semesterName}`,
-        explanation: `"${note.title}" is categorized under ${note.subjectName} (${note.semesterName}).`,
-        keyTakeaway: note.description || `Review the core sections of ${note.title}.`,
-        eli5Analogy: `Organizing your revision by ${note.subjectName} topics keeps related definitions and formulas connected.`,
-      },
-      {
-        id: `${note.id}_q2`,
-        topicTag: secondaryTopic,
-        question: `Which topic tag is directly associated with "${note.title}"?`,
-        options: [
-          primaryTopic,
-          'Unlisted Topic A',
-          'Unlisted Topic B',
-          'Unlisted Topic C',
-        ],
-        correctIndex: 0,
-        formula: `Tags: ${note.tags.join(', ') || note.subjectName}`,
-        explanation: `This study material focuses on ${note.tags.join(', ') || note.subjectName}.`,
-        keyTakeaway: sections[0]?.split('\n').slice(1).join(' ').slice(0, 180) || note.description,
-        eli5Analogy: `Focus on mastering "${primaryTopic}" first, then connect it to the rest of the note.`,
-      },
-      {
-        id: `${note.id}_q3`,
-        topicTag: 'Study Metadata',
-        question: `What file format and length does "${note.title}" have?`,
-        options: [
-          `${note.format} • ${note.pageCount} ${note.pageCount === 1 ? 'page' : 'pages'}`,
-          'Audio • 120 minutes',
-          'Video • 45 minutes',
-          'Spreadsheet • 99 sheets',
-        ],
-        correctIndex: 0,
-        formula: `Format: ${note.format} (${note.pageCount} pgs)`,
-        explanation: `This note is stored as ${note.format} with ${note.pageCount} ${note.pageCount === 1 ? 'page' : 'pages'}.`,
-        keyTakeaway: 'Download this note offline to study without an active internet connection.',
-        eli5Analogy: 'Keeping your uploaded notes downloaded locally ensures uninterrupted exam revision.',
-      },
-    ];
-
-    return generated;
+  async generateQuizForNote(note: Note, requestedCount = 10) {
+    return aiStudyService.generateContextualQuiz(note, requestedCount);
   },
 
-  // --- AI Study Copilot (Local Study Engine + Optional Configurable Live API) ---
+  // --- AI Study Copilot (Document-Context-Aware + Edge Function / Optional Live API) ---
   async askStudyCopilot(
     note: Note,
     prompt: string
-  ): Promise<{ text: string; formula?: string; citation: string; mode: 'live_api' | 'local_engine' }> {
+  ): Promise<{ text: string; formula?: string; citation: string; mode: string }> {
     const prefs = await this.getPreferences();
-
-    // If user explicitly configured a live OpenAI-compatible API endpoint & key, use it!
-    if (prefs.aiApiEndpoint && prefs.aiApiKey) {
-      try {
-        const res = await fetch(prefs.aiApiEndpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${prefs.aiApiKey}`,
-          },
-          body: JSON.stringify({
-            model: prefs.aiModel || 'gpt-4o-mini',
-            messages: [
-              {
-                role: 'system',
-                content: `You are NoteNest AI Study Copilot. Answer strictly grounded in this student note:\nTitle: ${note.title}\nContent:\n${note.contentBody}`,
-              },
-              { role: 'user', content: prompt },
-            ],
-            max_tokens: 320,
-          }),
-        });
-        if (res.ok) {
-          const json = await res.json();
-          const reply = json?.choices?.[0]?.message?.content;
-          if (reply) {
-            return {
-              text: String(reply).trim(),
-              citation: `Live API • ${note.subjectCode}`,
-              mode: 'live_api',
-            };
-          }
-        }
-      } catch {
-        // Fall through cleanly to local study engine
-      }
-    }
-
-    // Local Study Engine grounded strictly in the selected note's text
-    const q = prompt.toLowerCase();
-    const lines = (note.contentBody || note.description)
-      .split('\n')
-      .map(l => l.trim())
-      .filter(Boolean);
-
-    const keywords = q.split(/\s+/).filter(w => w.length > 3);
-    const matched = lines.filter(l => keywords.some(k => l.toLowerCase().includes(k)));
-    const formulaLine = lines.find(l => l.includes('=') || l.includes('O('));
-    const snippet = (matched.length > 0 ? matched.slice(0, 3) : lines.slice(0, 4))
-      .map(l => l.replace(/^##\s*/, ''))
-      .join(' ');
-
-    return {
-      text: snippet
-        ? `Grounded in "${note.title}": ${snippet}`
-        : `No additional text found inside "${note.title}". Configure a Live AI API in Profile & Settings for deeper Q&A.`,
-      formula: formulaLine,
-      citation: `Local Engine • ${note.subjectCode}`,
-      mode: 'local_engine',
-    };
+    return aiStudyService.answerQuestionFromNote(note, prompt, {
+      endpoint: prefs.aiApiEndpoint,
+      apiKey: prefs.aiApiKey,
+      model: prefs.aiModel,
+    });
   },
 };

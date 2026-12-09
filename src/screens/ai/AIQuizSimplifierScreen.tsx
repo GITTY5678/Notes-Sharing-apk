@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   ScrollView,
   StyleSheet,
   Text,
@@ -9,7 +10,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Icon } from '../../components/Icons';
-import { Card, Pill, PrimaryButton, ScreenHeader, SecondaryButton } from '../../components/UI';
+import { Card, EmptyState, Pill, PrimaryButton, ScreenHeader, SecondaryButton } from '../../components/UI';
 import { useApp, useTheme } from '../../context/AppContext';
 import { Repository } from '../../database/repository';
 import { RootStackParamList } from '../../navigation/types';
@@ -29,6 +30,9 @@ export const AIQuizSimplifierScreen: React.FC<Props> = ({ route, navigation }) =
   );
   const [note, setNote] = useState<Note | null>(null);
   const [questions, setQuestions] = useState<QuizQuestion[]>([]);
+  const [loadingQuiz, setLoadingQuiz] = useState(true);
+  const [quizError, setQuizError] = useState<string | null>(null);
+  const [quizNotice, setQuizNotice] = useState<string | null>(null);
   const [qIndex, setQIndex] = useState(0);
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
   const [submitted, setSubmitted] = useState(false);
@@ -41,15 +45,41 @@ export const AIQuizSimplifierScreen: React.FC<Props> = ({ route, navigation }) =
   const [simplifyMode, setSimplifyMode] = useState<'eli5' | 'bullets' | 'formulas'>('eli5');
 
   const loadQuiz = useCallback(async () => {
-    const uid = user?.id ?? '';
-    const all = uid ? await Repository.getNotes(uid) : [];
-    const chosen =
-      (route.params?.noteId ? all.find(n => n.id === route.params?.noteId) : null) ??
-      all[0] ??
-      null;
-    setNote(chosen);
-    if (chosen) {
-      setQuestions(Repository.getQuizQuestionsForNote(chosen));
+    setLoadingQuiz(true);
+    setQuizError(null);
+    setQuizNotice(null);
+    setQIndex(0);
+    setSelectedOption(null);
+    setSubmitted(false);
+    setScore(0);
+    setStreak(0);
+    setFinished(false);
+    try {
+      const uid = user?.id ?? '';
+      const all = uid ? await Repository.getNotes(uid) : [];
+      const chosen =
+        (route.params?.noteId ? all.find(n => n.id === route.params?.noteId) : null) ??
+        all[0] ??
+        null;
+      setNote(chosen);
+      if (!chosen) {
+        setQuestions([]);
+        setQuizError('Upload or select a study note first to generate a contextual quiz.');
+        return;
+      }
+      const res = await Repository.generateQuizForNote(chosen, 10);
+      if (!res.ok) {
+        setQuestions([]);
+        setQuizError(res.errorMessage ?? 'Unable to generate quiz from this note.');
+      } else {
+        setQuestions(res.questions);
+        setQuizNotice(res.notice ?? null);
+      }
+    } catch (e: unknown) {
+      setQuestions([]);
+      setQuizError(e instanceof Error ? e.message : 'Failed to process selected note.');
+    } finally {
+      setLoadingQuiz(false);
     }
   }, [user?.id, route.params?.noteId]);
 
@@ -150,7 +180,22 @@ export const AIQuizSimplifierScreen: React.FC<Props> = ({ route, navigation }) =
 
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         {activeTab === 'quiz' ? (
-          finished ? (
+          loadingQuiz ? (
+            <Card style={styles.resultCard}>
+              <ActivityIndicator size="large" color={theme.colors.primary} />
+              <Text style={{ color: theme.colors.textSecondary, fontSize: 13 }}>
+                Extracting concepts from your selected note...
+              </Text>
+            </Card>
+          ) : quizError ? (
+            <EmptyState
+              icon="file-text"
+              title="Cannot Generate Quiz From This Note"
+              subtitle={quizError}
+              actionLabel="Retry Extraction"
+              onAction={loadQuiz}
+            />
+          ) : finished ? (
             <Card style={styles.resultCard}>
               <View style={[styles.trophyCircle, { backgroundColor: theme.colors.warningSoft }]}>
                 <Icon name="award" size={34} color={theme.colors.warning} />
@@ -183,6 +228,13 @@ export const AIQuizSimplifierScreen: React.FC<Props> = ({ route, navigation }) =
           ) : currentQ ? (
             <>
               {/* Status Strip */}
+              {quizNotice && (
+                <View style={[styles.takeawayBox, { backgroundColor: theme.colors.primarySoft }]}>
+                  <Text style={{ color: theme.colors.primary, fontSize: 12, fontWeight: '600' }}>
+                    {quizNotice}
+                  </Text>
+                </View>
+              )}
               <View style={styles.quizMeta}>
                 <Text style={{ color: theme.colors.primary, fontSize: 11, fontWeight: '800' }}>
                   {note?.subjectName.toUpperCase()}

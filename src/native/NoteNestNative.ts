@@ -34,6 +34,12 @@ export interface StorageInfo {
   offlineCount: number;
 }
 
+export interface ExtractedPdfText {
+  text: string;
+  pageCount: number;
+  isScanned: boolean;
+}
+
 interface NativeBridgeSpec {
   dbExecute(sql: string, params: unknown[]): Promise<DbExecuteResult>;
   dbExecuteBatch(statements: Array<{ sql: string; params?: unknown[] }>): Promise<boolean>;
@@ -55,6 +61,7 @@ interface NativeBridgeSpec {
   getStorageInfo(): Promise<StorageInfo>;
   readFileAsBase64(filePath: string): Promise<string>;
   downloadUrlToFile(url: string, noteId: string, fileName: string): Promise<OfflineSaveResult>;
+  extractPdfText(filePath: string): Promise<ExtractedPdfText>;
 }
 
 const rawNative = NativeModules.NoteNestNative as NativeBridgeSpec | undefined;
@@ -106,6 +113,9 @@ const fallbackBridge: NativeBridgeSpec = {
   },
   async downloadUrlToFile(url, noteId) {
     return { localPath: `/mock/${noteId}.pdf`, uri: url, fileSize: 120400 };
+  },
+  async extractPdfText() {
+    return { text: '', pageCount: 0, isScanned: true };
   },
 };
 

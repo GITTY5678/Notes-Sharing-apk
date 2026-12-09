@@ -84,6 +84,11 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
         versionName "2.4.0"
+        // For dev/demo screen sharing (e.g. Microsoft Teams). Pass -PallowScreenShareDemo=false for strict production builds.
+        def allowScreenShareDemo = project.hasProperty("allowScreenShareDemo")
+            ? project.property("allowScreenShareDemo").toBoolean()
+            : true
+        buildConfigField "boolean", "ALLOW_SCREEN_SHARE_DEMO", "${allowScreenShareDemo}"
     }
     signingConfigs {
         debug {
@@ -110,6 +115,7 @@ android {
 dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
 
     if (hermesEnabled.toBoolean()) {
         implementation("com.facebook.react:hermes-android")

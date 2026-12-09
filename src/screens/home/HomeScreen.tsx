@@ -18,12 +18,13 @@ import Svg, { Circle } from 'react-native-svg';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Icon } from '../../components/Icons';
+import { SearchSuggestionsDropdown } from '../../components/SearchSuggestionsDropdown';
 import { Avatar, Card, EmptyState, formatCount, Pill, PrimaryButton, TextField, timeAgo } from '../../components/UI';
 import { useApp, useTheme } from '../../context/AppContext';
 import { Repository } from '../../database/repository';
 import { RootStackParamList } from '../../navigation/types';
 import { Radius, Spacing } from '../../theme/tokens';
-import { Note, Semester, Subject } from '../../types/models';
+import { Note, SearchSuggestion, Semester, Subject } from '../../types/models';
 
 const DEFAULT_PRESETS = [15, 25, 45, 60];
 const RING_SIZE = 148;
@@ -38,6 +39,10 @@ export const HomeScreen: React.FC = () => {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [searchSuggestions, setSearchSuggestions] = useState<SearchSuggestion[]>([]);
+  const [searchSuggestionsLoading, setSearchSuggestionsLoading] = useState(false);
+  const [searchSuggestionsError, setSearchSuggestionsError] = useState<string | null>(null);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [semesters, setSemesters] = useState<Semester[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
@@ -101,6 +106,62 @@ export const HomeScreen: React.FC = () => {
       loadData();
     }, [loadData, dataVersion])
   );
+
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!searchFocused || trimmed.length < 1) {
+      setSearchSuggestions([]);
+      setSearchSuggestionsError(null);
+      setSearchSuggestionsLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setSearchSuggestionsLoading(true);
+    setSearchSuggestionsError(null);
+    const timer = setTimeout(async () => {
+      try {
+        const items = await Repository.getSearchSuggestions(trimmed, 8);
+        if (!cancelled) setSearchSuggestions(items);
+      } catch {
+        if (!cancelled) {
+          setSearchSuggestions([]);
+          setSearchSuggestionsError('Unable to load suggestions right now.');
+        }
+      } finally {
+        if (!cancelled) setSearchSuggestionsLoading(false);
+      }
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [searchQuery, searchFocused]);
+
+  const handleSelectHomeSuggestion = (item: SearchSuggestion) => {
+    setSearchFocused(false);
+    setSearchSuggestions([]);
+    if (item.category === 'note') {
+      navigation.navigate('NoteDetails', { noteId: item.id });
+    } else if (item.category === 'author') {
+      setSearchQuery('');
+      navigation.navigate('MainTabs', {
+        screen: 'ExploreTab',
+        params: { initialAuthorId: item.id, initialAuthorName: item.label, initialQuery: '' },
+      });
+    } else if (item.category === 'subject') {
+      setSearchQuery('');
+      navigation.navigate('MainTabs', {
+        screen: 'ExploreTab',
+        params: { initialSubjectId: item.id, initialQuery: '' },
+      });
+    } else {
+      setSearchQuery('');
+      navigation.navigate('MainTabs', {
+        screen: 'ExploreTab',
+        params: { initialQuery: item.label },
+      });
+    }
+  };
 
   useEffect(() => {
     if (!timerRunning) return;
@@ -232,38 +293,53 @@ export const HomeScreen: React.FC = () => {
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
         {/* Quick Search Bar */}
-        <View
-          style={[
-            styles.searchBar,
-            { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
-          ]}>
-          <Icon name="search" size={18} color={theme.colors.textMuted} />
-          <TextInput
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            placeholder="Search notes, subjects, topics, or authors..."
-            placeholderTextColor={theme.colors.textMuted}
-            returnKeyType="search"
-            onSubmitEditing={() =>
-              navigation.navigate('MainTabs', {
-                screen: 'ExploreTab',
-                params: { initialQuery: searchQuery },
-              })
-            }
-            style={[styles.searchInput, { color: theme.colors.text }]}
-          />
-          {searchQuery.length > 0 && (
-            <TouchableOpacity
-              onPress={() =>
+        <View>
+          <View
+            style={[
+              styles.searchBar,
+              { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+            ]}>
+            <Icon name="search" size={18} color={theme.colors.textMuted} />
+            <TextInput
+              value={searchQuery}
+              onChangeText={t => {
+                setSearchQuery(t);
+                setSearchFocused(true);
+              }}
+              onFocus={() => setSearchFocused(true)}
+              placeholder="Search notes, subjects, topics, or authors..."
+              placeholderTextColor={theme.colors.textMuted}
+              returnKeyType="search"
+              onSubmitEditing={() => {
+                setSearchFocused(false);
                 navigation.navigate('MainTabs', {
                   screen: 'ExploreTab',
                   params: { initialQuery: searchQuery },
-                })
-              }
-              style={[styles.searchGoBtn, { backgroundColor: theme.colors.primary }]}>
-              <Icon name="arrow-right" size={15} color={theme.colors.onPrimary} />
-            </TouchableOpacity>
-          )}
+                });
+              }}
+              style={[styles.searchInput, { color: theme.colors.text }]}
+            />
+            {searchQuery.length > 0 && (
+              <TouchableOpacity
+                onPress={() => {
+                  setSearchFocused(false);
+                  navigation.navigate('MainTabs', {
+                    screen: 'ExploreTab',
+                    params: { initialQuery: searchQuery },
+                  });
+                }}
+                style={[styles.searchGoBtn, { backgroundColor: theme.colors.primary }]}>
+                <Icon name="arrow-right" size={15} color={theme.colors.onPrimary} />
+              </TouchableOpacity>
+            )}
+          </View>
+          <SearchSuggestionsDropdown
+            visible={searchFocused && searchQuery.trim().length > 0}
+            loading={searchSuggestionsLoading}
+            error={searchSuggestionsError}
+            suggestions={searchSuggestions}
+            onSelect={handleSelectHomeSuggestion}
+          />
         </View>
 
         {/* Pomodoro Focus Timer Card */}

@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { NoteNestNative } from '../native/NoteNestNative';
 import {
   Note,
   NoteFormat,
@@ -162,21 +163,81 @@ export const notesService = {
   },
 
   async addCustomSubject(name: string, code: string, department: string): Promise<Subject> {
+    const trimmedName = name.trim();
+    const trimmedCode = code.trim().toUpperCase() || 'CUSTOM';
+    const trimmedDept = department.trim() || 'General';
+
+    // Check for an existing case-insensitive match first to avoid duplicates
+    const { data: existingList } = await supabase
+      .from('subjects')
+      .select('*')
+      .ilike('name', trimmedName)
+      .limit(1);
+
+    if (existingList && existingList.length > 0) {
+      const existing = existingList[0];
+      return {
+        id: existing.id,
+        name: existing.name,
+        code: existing.code,
+        department: existing.department,
+        icon: existing.icon,
+        color: existing.color,
+        isCustom: existing.is_custom,
+        topicCount: existing.topic_count,
+      };
+    }
+
     const colors = ['#3A2FD0', '#7C3AED', '#059669', '#D97706', '#2563EB'];
     const color = colors[Math.floor(Math.random() * colors.length)];
     const { data, error } = await supabase
       .from('subjects')
       .insert({
-        name: name.trim(),
-        code: code.trim().toUpperCase() || 'CUSTOM',
-        department: department.trim() || 'General',
+        name: trimmedName,
+        code: trimmedCode,
+        department: trimmedDept,
         color,
         is_custom: true,
         topic_count: 1,
       })
       .select('*')
       .single();
-    if (error || !data) throw new Error(error?.message ?? 'Failed to add subject');
+
+    if (error) {
+      // Handle race-condition duplicate smoothly (PostgreSQL unique violation 23505)
+      if (error.code === '23505' || error.message.toLowerCase().includes('duplicate')) {
+        const { data: retry } = await supabase
+          .from('subjects')
+          .select('*')
+          .ilike('name', trimmedName)
+          .limit(1);
+        if (retry && retry.length > 0) {
+          const existing = retry[0];
+          return {
+            id: existing.id,
+            name: existing.name,
+            code: existing.code,
+            department: existing.department,
+            icon: existing.icon,
+            color: existing.color,
+            isCustom: existing.is_custom,
+            topicCount: existing.topic_count,
+          };
+        }
+      }
+      if (
+        error.code === '42501' ||
+        error.message.toLowerCase().includes('permission denied') ||
+        error.message.toLowerCase().includes('row-level security')
+      ) {
+        throw new Error(
+          'Supabase permissions for "subjects" are missing. Run migration 202612060001_subjects_grants_and_rls.sql in your Supabase SQL Editor and try again.'
+        );
+      }
+      throw new Error(error.message || 'Failed to add subject');
+    }
+
+    if (!data) throw new Error('Failed to add subject');
     return {
       id: data.id,
       name: data.name,
@@ -233,12 +294,39 @@ export const notesService = {
     if (filters.semesterId) {
       query = query.eq('semester_id', filters.semesterId);
     }
+    if (filters.authorId) {
+      query = query.eq('user_id', filters.authorId);
+    }
     if (filters.format) {
       query = query.eq('file_type', filters.format);
     }
     if (filters.query.trim()) {
       const q = filters.query.trim().replace(/,/g, ' ');
-      query = query.or(`title.ilike.%${q}%,description.ilike.%${q}%`);
+      // Fetch broadly if user might be searching by author name, subject name, or topic tag
+      query = query.limit(80);
+      if (filters.sortBy === 'rating') {
+        query = query.order('average_rating', { ascending: false });
+      } else if (filters.sortBy === 'downloads') {
+        query = query.order('total_downloads', { ascending: false });
+      } else if (filters.sortBy === 'newest') {
+        query = query.order('created_at', { ascending: false });
+      } else {
+        query = query
+          .order('is_trending', { ascending: false })
+          .order('average_rating', { ascending: false });
+      }
+      const { data, error } = await query;
+      if (error) throw new Error(error.message);
+      const hydrated = await hydrateNotes((data ?? []) as unknown as RawJoinedNote[], viewerId);
+      const qLower = q.toLowerCase();
+      return hydrated.filter(
+        n =>
+          n.title.toLowerCase().includes(qLower) ||
+          n.description.toLowerCase().includes(qLower) ||
+          n.subjectName.toLowerCase().includes(qLower) ||
+          n.authorName.toLowerCase().includes(qLower) ||
+          n.tags.some(t => t.toLowerCase().includes(qLower))
+      );
     }
 
     if (filters.sortBy === 'rating') {
@@ -255,21 +343,7 @@ export const notesService = {
 
     const { data, error } = await query.limit(60);
     if (error) throw new Error(error.message);
-    const hydrated = await hydrateNotes((data ?? []) as unknown as RawJoinedNote[], viewerId);
-
-    // Additional client-side match on tags/subject/author when searching
-    if (filters.query.trim()) {
-      const qLower = filters.query.trim().toLowerCase();
-      return hydrated.filter(
-        n =>
-          n.title.toLowerCase().includes(qLower) ||
-          n.description.toLowerCase().includes(qLower) ||
-          n.subjectName.toLowerCase().includes(qLower) ||
-          n.authorName.toLowerCase().includes(qLower) ||
-          n.tags.some(t => t.toLowerCase().includes(qLower))
-      );
-    }
-    return hydrated;
+    return hydrateNotes((data ?? []) as unknown as RawJoinedNote[], viewerId);
   },
 
   async getNotesByAuthor(authorId: string, viewerId: string): Promise<Note[]> {
@@ -311,7 +385,23 @@ export const notesService = {
       mimeType: input.mimeType,
     });
 
-    const contentBody = `## ${input.title}\n${input.description}\n\n## Key Metadata\nSubject: ${input.subjectName} (${input.subjectCode})\nTerm: ${input.semesterName}\nTopics: ${input.tags.join(', ') || 'General Revision'}\nAttached File: ${input.fileName}`;
+    // 2. Extract readable text from uploaded PDF so AI Study Copilot has true document context
+    let extractedBody = '';
+    if (
+      input.mimeType.includes('pdf') ||
+      input.fileName.toLowerCase().endsWith('.pdf')
+    ) {
+      try {
+        const extracted = await NoteNestNative.extractPdfText(input.filePath);
+        if (extracted.text && !extracted.isScanned) {
+          extractedBody = extracted.text;
+        }
+      } catch {
+        // Leave empty so AI Copilot transparently reports extraction status
+      }
+    }
+
+    const contentBody = extractedBody || input.description.trim();
 
     // 2. Insert metadata into PostgreSQL notes table; rollback storage file on failure
     const { error } = await supabase.from('notes').insert({

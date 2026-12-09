@@ -2,7 +2,9 @@ import React, { useEffect, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
+  Modal,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -70,36 +72,58 @@ export const UploadNoteScreen: React.FC<Props> = ({ route, navigation }) => {
   const [error, setError] = useState('');
   const [publishing, setPublishing] = useState(false);
 
-  useEffect(() => {
-    (async () => {
-      const [subs, sems] = await Promise.all([
-        Repository.getSubjects(),
-        Repository.getSemesters(),
-      ]);
-      setSubjects(subs);
-      setSemesters(sems);
-      if (!editNoteId) {
-        if (subs.length > 0) setSelectedSubjectId(subs[0].id);
-        if (sems.length > 0) setSelectedSemesterId(sems[0].id);
-      }
+  // Inline create-subject modal if user needs a new subject
+  const [showAddSubjectModal, setShowAddSubjectModal] = useState(false);
+  const [newSubName, setNewSubName] = useState('');
+  const [newSubCode, setNewSubCode] = useState('');
+  const [creatingSubject, setCreatingSubject] = useState(false);
 
-      if (editNoteId && user) {
-        const existing = await Repository.getNoteById(editNoteId, user.id);
-        if (existing) {
-          setTitle(existing.title);
-          setDescription(existing.description);
-          setSelectedSubjectId(existing.subjectId);
-          setSelectedSemesterId(existing.semesterId);
-          setTags(existing.tags);
-          setVisibility(existing.visibility);
-          setFileName(existing.fileName);
-          setFilePath(existing.filePath ?? '');
-          setMimeType(existing.mimeType);
-          setFileSize(existing.fileSizeBytes);
-          setPageCount(existing.pageCount);
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const [subs, sems] = await Promise.all([
+          Repository.getSubjects(),
+          Repository.getSemesters(),
+        ]);
+        if (!active) return;
+        setSubjects(subs);
+        setSemesters(sems);
+
+        if (editNoteId && user) {
+          const existing = await Repository.getNoteById(editNoteId, user.id);
+          if (!active) return;
+          if (existing) {
+            setTitle(existing.title);
+            setDescription(existing.description);
+            setSelectedSubjectId(existing.subjectId || subs[0]?.id || '');
+            setSelectedSemesterId(existing.semesterId || sems[0]?.id || '');
+            setTags(existing.tags);
+            setVisibility(existing.visibility);
+            setFileName(existing.fileName);
+            setFilePath(existing.filePath ?? '');
+            setMimeType(existing.mimeType);
+            setFileSize(existing.fileSizeBytes);
+            setPageCount(existing.pageCount);
+            return;
+          }
+        }
+
+        if (subs.length > 0) {
+          setSelectedSubjectId(prev => (subs.some(s => s.id === prev) ? prev : subs[0].id));
+        }
+        if (sems.length > 0) {
+          setSelectedSemesterId(prev => (sems.some(s => s.id === prev) ? prev : sems[0].id));
+        }
+      } catch (e: unknown) {
+        if (active) {
+          setError(e instanceof Error ? e.message : 'Unable to load subjects and semesters.');
         }
       }
     })();
+    return () => {
+      active = false;
+    };
   }, [editNoteId, user]);
 
   const handlePickFile = async (types: string[]) => {
@@ -134,9 +158,36 @@ export const UploadNoteScreen: React.FC<Props> = ({ route, navigation }) => {
     setTags(prev => prev.filter(item => item !== t));
   };
 
+  const handleCreateSubject = async () => {
+    const name = newSubName.trim();
+    if (!name) return;
+    setCreatingSubject(true);
+    try {
+      const created = await Repository.addCustomSubject(
+        name,
+        newSubCode.trim() || name.slice(0, 4).toUpperCase(),
+        user?.department ?? 'General'
+      );
+      setSubjects(prev => (prev.some(s => s.id === created.id) ? prev : [...prev, created]));
+      setSelectedSubjectId(created.id);
+      setError('');
+      setNewSubName('');
+      setNewSubCode('');
+      setShowAddSubjectModal(false);
+      setShowSubDropdown(false);
+    } catch (e: unknown) {
+      Alert.alert('Subject Error', e instanceof Error ? e.message : 'Could not create subject.');
+    } finally {
+      setCreatingSubject(false);
+    }
+  };
+
   const handlePublish = async () => {
     setError('');
-    if (!user) return;
+    if (!user) {
+      setError('Please sign in to publish notes.');
+      return;
+    }
     if (!isEditing && !filePath) {
       setError('Please select a PDF or image file from your device first.');
       return;
@@ -152,9 +203,24 @@ export const UploadNoteScreen: React.FC<Props> = ({ route, navigation }) => {
 
     const sub = subjects.find(s => s.id === selectedSubjectId) ?? subjects[0];
     const sem = semesters.find(s => s.id === selectedSemesterId) ?? semesters[0];
-    if (!sub || !sem) {
-      setError('Please select a subject and semester.');
+    if (!sub) {
+      setError('Please select or add a subject before publishing.');
       return;
+    }
+    if (!sem) {
+      setError('Please select a semester before publishing.');
+      return;
+    }
+
+    // Automatically include any pending typed tag text (e.g. "Maths") if user didn't tap "+ Add"
+    const pendingTag = tagInput.trim();
+    const finalTags =
+      pendingTag && tags.length < 5 && !tags.includes(pendingTag)
+        ? [...tags, pendingTag]
+        : tags;
+    if (pendingTag) {
+      setTags(finalTags);
+      setTagInput('');
     }
 
     setPublishing(true);
@@ -168,7 +234,7 @@ export const UploadNoteScreen: React.FC<Props> = ({ route, navigation }) => {
           subjectCode: sub.code,
           semesterId: sem.id,
           semesterName: sem.name,
-          tags,
+          tags: finalTags,
           visibility,
         });
         bumpDataVersion();
@@ -190,7 +256,7 @@ export const UploadNoteScreen: React.FC<Props> = ({ route, navigation }) => {
           subjectCode: sub.code,
           semesterId: sem.id,
           semesterName: sem.name,
-          tags,
+          tags: finalTags,
           format,
           fileName,
           filePath,
@@ -203,7 +269,7 @@ export const UploadNoteScreen: React.FC<Props> = ({ route, navigation }) => {
         bumpDataVersion();
         Alert.alert(
           'Notes Published!',
-          'Your study material has been saved locally and added to My Uploads (+50 Nest Karma).',
+          'Your study material has been published and added to My Uploads.',
           [{ text: 'View My Uploads', onPress: () => navigation.replace('MyUploads') }]
         );
       }
@@ -333,6 +399,7 @@ export const UploadNoteScreen: React.FC<Props> = ({ route, navigation }) => {
                   key={s.id}
                   onPress={() => {
                     setSelectedSubjectId(s.id);
+                    setError('');
                     setShowSubDropdown(false);
                   }}
                   style={[
@@ -348,6 +415,26 @@ export const UploadNoteScreen: React.FC<Props> = ({ route, navigation }) => {
                   </Text>
                 </TouchableOpacity>
               ))}
+              <TouchableOpacity
+                onPress={() => {
+                  setShowSubDropdown(false);
+                  setShowAddSubjectModal(true);
+                }}
+                style={[
+                  styles.dropItem,
+                  {
+                    borderTopWidth: subjects.length > 0 ? 1 : 0,
+                    borderTopColor: theme.colors.borderSubtle,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 6,
+                  },
+                ]}>
+                <Icon name="plus" size={14} color={theme.colors.primary} />
+                <Text style={{ color: theme.colors.primary, fontWeight: '700', fontSize: 13 }}>
+                  Add New Subject
+                </Text>
+              </TouchableOpacity>
             </View>
           )}
 
@@ -376,6 +463,7 @@ export const UploadNoteScreen: React.FC<Props> = ({ route, navigation }) => {
                   key={sem.id}
                   onPress={() => {
                     setSelectedSemesterId(sem.id);
+                    setError('');
                     setShowSemDropdown(false);
                   }}
                   style={[
@@ -528,6 +616,45 @@ export const UploadNoteScreen: React.FC<Props> = ({ route, navigation }) => {
           />
         </ScrollView>
       </KeyboardAvoidingView>
+
+      {/* Inline Add Subject Modal */}
+      <Modal
+        visible={showAddSubjectModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowAddSubjectModal(false)}>
+        <Pressable
+          style={[styles.modalOverlay, { backgroundColor: theme.colors.overlay }]}
+          onPress={() => setShowAddSubjectModal(false)}>
+          <Pressable
+            style={[
+              styles.modalBox,
+              { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+            ]}
+            onPress={() => {}}>
+            <Text style={[styles.modalTitle, { color: theme.colors.text }]}>
+              Add New Subject
+            </Text>
+            <TextField
+              label="Subject Name"
+              value={newSubName}
+              onChangeText={setNewSubName}
+              placeholder="e.g. Mathematics"
+            />
+            <TextField
+              label="Course Code"
+              value={newSubCode}
+              onChangeText={setNewSubCode}
+              placeholder="e.g. MA101"
+            />
+            <PrimaryButton
+              title="Save Subject"
+              loading={creatingSubject}
+              onPress={handleCreateSubject}
+            />
+          </Pressable>
+        </Pressable>
+      </Modal>
     </SafeAreaView>
   );
 };
@@ -629,4 +756,7 @@ const styles = StyleSheet.create({
     borderRadius: Radius.md,
   },
   errBox: { padding: 10, borderRadius: Radius.md },
+  modalOverlay: { flex: 1, justifyContent: 'center', padding: Spacing.xl },
+  modalBox: { borderRadius: Radius.xl, borderWidth: 1, padding: Spacing.xl },
+  modalTitle: { fontSize: 18, fontWeight: '800', marginBottom: 14 },
 });

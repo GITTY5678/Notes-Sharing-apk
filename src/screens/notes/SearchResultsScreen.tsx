@@ -12,12 +12,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { RouteProp, useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Icon } from '../../components/Icons';
+import { SearchSuggestionsDropdown } from '../../components/SearchSuggestionsDropdown';
 import { Avatar, Card, EmptyState, formatBytes, formatCount, Pill } from '../../components/UI';
 import { useApp, useTheme } from '../../context/AppContext';
 import { Repository } from '../../database/repository';
 import { MainTabParamList, RootStackParamList } from '../../navigation/types';
 import { Radius, Spacing } from '../../theme/tokens';
-import { Note, NoteFormat, SearchFilters, Semester, Subject } from '../../types/models';
+import { Note, NoteFormat, SearchFilters, SearchSuggestion, Semester, Subject } from '../../types/models';
 
 const FORMATS: NoteFormat[] = ['PDF', 'Handwritten', 'Image', 'DOC'];
 const SORT_OPTIONS: Array<{ key: SearchFilters['sortBy']; label: string }> = [
@@ -36,9 +37,17 @@ export const SearchResultsScreen: React.FC = () => {
   const [query, setQuery] = useState(route.params?.initialQuery ?? '');
   const [subjectId, setSubjectId] = useState<string | null>(route.params?.initialSubjectId ?? null);
   const [semesterId, setSemesterId] = useState<string | null>(route.params?.initialSemesterId ?? null);
+  const [authorId, setAuthorId] = useState<string | null>(route.params?.initialAuthorId ?? null);
+  const [authorName, setAuthorName] = useState<string | null>(route.params?.initialAuthorName ?? null);
   const [format, setFormat] = useState<NoteFormat | null>(null);
   const [sortBy, setSortBy] = useState<SearchFilters['sortBy']>('relevant');
   const [showSortMenu, setShowSortMenu] = useState(false);
+
+  // Debounced autocomplete suggestions state
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [suggestions, setSuggestions] = useState<SearchSuggestion[]>([]);
+  const [suggestionsLoading, setSuggestionsLoading] = useState(false);
+  const [suggestionsError, setSuggestionsError] = useState<string | null>(null);
 
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [semesters, setSemesters] = useState<Semester[]>([]);
@@ -48,7 +57,60 @@ export const SearchResultsScreen: React.FC = () => {
     if (route.params?.initialQuery !== undefined) setQuery(route.params.initialQuery);
     if (route.params?.initialSubjectId !== undefined) setSubjectId(route.params.initialSubjectId);
     if (route.params?.initialSemesterId !== undefined) setSemesterId(route.params.initialSemesterId);
+    if (route.params?.initialAuthorId !== undefined) setAuthorId(route.params.initialAuthorId);
+    if (route.params?.initialAuthorName !== undefined) setAuthorName(route.params.initialAuthorName);
   }, [route.params]);
+
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!searchFocused || trimmed.length < 1) {
+      setSuggestions([]);
+      setSuggestionsError(null);
+      setSuggestionsLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setSuggestionsLoading(true);
+    setSuggestionsError(null);
+    const timer = setTimeout(async () => {
+      try {
+        const items = await Repository.getSearchSuggestions(trimmed, 10);
+        if (!cancelled) {
+          setSuggestions(items);
+        }
+      } catch {
+        if (!cancelled) {
+          setSuggestions([]);
+          setSuggestionsError('Unable to load suggestions right now.');
+        }
+      } finally {
+        if (!cancelled) setSuggestionsLoading(false);
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [query, searchFocused]);
+
+  const handleSelectSuggestion = (item: SearchSuggestion) => {
+    setSearchFocused(false);
+    setSuggestions([]);
+    if (item.category === 'note') {
+      navigation.navigate('NoteDetails', { noteId: item.id });
+    } else if (item.category === 'author') {
+      setAuthorId(item.id);
+      setAuthorName(item.label);
+      setQuery('');
+    } else if (item.category === 'subject') {
+      setSubjectId(item.id);
+      setQuery('');
+    } else {
+      setQuery(item.label);
+    }
+  };
 
   const runSearch = useCallback(async () => {
     const uid = user?.id ?? '';
@@ -56,13 +118,13 @@ export const SearchResultsScreen: React.FC = () => {
       Repository.getSubjects(),
       Repository.getSemesters(),
       uid
-        ? Repository.searchNotes(uid, { query, subjectId, semesterId, format, sortBy })
+        ? Repository.searchNotes(uid, { query, subjectId, semesterId, authorId, format, sortBy })
         : Promise.resolve([]),
     ]);
     setSubjects(subs);
     setSemesters(sems);
     setResults(found);
-  }, [user?.id, query, subjectId, semesterId, format, sortBy]);
+  }, [user?.id, query, subjectId, semesterId, authorId, format, sortBy]);
 
   useFocusEffect(
     useCallback(() => {
@@ -74,8 +136,11 @@ export const SearchResultsScreen: React.FC = () => {
     setQuery('');
     setSubjectId(null);
     setSemesterId(null);
+    setAuthorId(null);
+    setAuthorName(null);
     setFormat(null);
     setSortBy('relevant');
+    setSearchFocused(false);
   };
 
   const handleBookmark = async (noteId: string) => {
@@ -85,7 +150,7 @@ export const SearchResultsScreen: React.FC = () => {
     runSearch();
   };
 
-  const hasFilters = Boolean(query || subjectId || semesterId || format);
+  const hasFilters = Boolean(query || subjectId || semesterId || authorId || format);
   const currentSortLabel = SORT_OPTIONS.find(s => s.key === sortBy)?.label ?? 'Most Relevant';
 
   return (
@@ -110,17 +175,45 @@ export const SearchResultsScreen: React.FC = () => {
           <Icon name="search" size={18} color={theme.colors.primary} />
           <TextInput
             value={query}
-            onChangeText={setQuery}
+            onChangeText={t => {
+              setQuery(t);
+              setSearchFocused(true);
+            }}
+            onFocus={() => setSearchFocused(true)}
+            onSubmitEditing={() => setSearchFocused(false)}
             placeholder="Search by title, subject, topic, or author..."
             placeholderTextColor={theme.colors.textMuted}
             style={[styles.searchInput, { color: theme.colors.text }]}
           />
           {query.length > 0 && (
-            <TouchableOpacity onPress={() => setQuery('')}>
+            <TouchableOpacity
+              onPress={() => {
+                setQuery('');
+                setSuggestions([]);
+              }}>
               <Icon name="x" size={18} color={theme.colors.textMuted} />
             </TouchableOpacity>
           )}
         </View>
+        <SearchSuggestionsDropdown
+          visible={searchFocused && query.trim().length > 0}
+          loading={suggestionsLoading}
+          error={suggestionsError}
+          suggestions={suggestions}
+          onSelect={handleSelectSuggestion}
+        />
+        {authorId && authorName && (
+          <View style={{ marginTop: 8, flexDirection: 'row' }}>
+            <Pill
+              label={`Author: ${authorName} ×`}
+              icon="user"
+              onPress={() => {
+                setAuthorId(null);
+                setAuthorName(null);
+              }}
+            />
+          </View>
+        )}
       </View>
 
       {/* Filter Chips: Subjects */}

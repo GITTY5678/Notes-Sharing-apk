@@ -2,7 +2,15 @@ import { NavigatorScreenParams } from '@react-navigation/native';
 
 export type MainTabParamList = {
   HomeTab: undefined;
-  ExploreTab: { initialQuery?: string; initialSubjectId?: string; initialSemesterId?: string } | undefined;
+  ExploreTab:
+    | {
+        initialQuery?: string;
+        initialSubjectId?: string;
+        initialSemesterId?: string;
+        initialAuthorId?: string;
+        initialAuthorName?: string;
+      }
+    | undefined;
   UploadPlaceholder: undefined;
   SavedTab: { initialTab?: 'bookmarked' | 'offline' | 'plan' } | undefined;
   ProfileTab: undefined;
