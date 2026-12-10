@@ -12,7 +12,7 @@ type Props = NativeStackScreenProps<RootStackParamList, 'Splash'>;
 
 export const SplashScreen: React.FC<Props> = ({ navigation }) => {
   const theme = useTheme();
-  const { bootReady, user, preferences } = useApp();
+  const { bootReady, user, preferences, pendingSharedNoteId, setPendingSharedNoteId } = useApp();
   const progress = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
@@ -27,7 +27,16 @@ export const SplashScreen: React.FC<Props> = ({ navigation }) => {
     if (!bootReady) return;
     const timer = setTimeout(() => {
       if (user) {
-        navigation.replace('MainTabs');
+        if (pendingSharedNoteId) {
+          const targetId = pendingSharedNoteId;
+          setPendingSharedNoteId(null);
+          navigation.reset({
+            index: 1,
+            routes: [{ name: 'MainTabs' }, { name: 'NoteDetails', params: { noteId: targetId } }],
+          });
+        } else {
+          navigation.replace('MainTabs');
+        }
       } else if (!preferences.onboardingCompleted) {
         navigation.replace('Onboarding');
       } else {
@@ -35,7 +44,7 @@ export const SplashScreen: React.FC<Props> = ({ navigation }) => {
       }
     }, 1350);
     return () => clearTimeout(timer);
-  }, [bootReady, user, preferences.onboardingCompleted, navigation]);
+  }, [bootReady, user, preferences.onboardingCompleted, pendingSharedNoteId, setPendingSharedNoteId, navigation]);
 
   const barWidth = progress.interpolate({
     inputRange: [0, 1],

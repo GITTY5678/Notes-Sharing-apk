@@ -17,6 +17,7 @@ import { Icon } from '../../components/Icons';
 import {
   Avatar,
   Card,
+  EmptyState,
   formatBytes,
   formatCount,
   Pill,
@@ -27,6 +28,7 @@ import { useApp, useTheme } from '../../context/AppContext';
 import { Repository } from '../../database/repository';
 import { NoteNestNative } from '../../native/NoteNestNative';
 import { RootStackParamList } from '../../navigation/types';
+import { shareService } from '../../services/shareService';
 import { Radius, Spacing } from '../../theme/tokens';
 import { Note } from '../../types/models';
 
@@ -39,6 +41,7 @@ export const NoteDetailsScreen: React.FC<Props> = ({ route, navigation }) => {
 
   const [note, setNote] = useState<Note | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [isFollowingAuthor, setIsFollowingAuthor] = useState(false);
 
@@ -54,19 +57,38 @@ export const NoteDetailsScreen: React.FC<Props> = ({ route, navigation }) => {
   const [selectedStars, setSelectedStars] = useState(5);
 
   const loadNote = useCallback(async () => {
-    const uid = user?.id ?? '';
-    const loaded = await Repository.getNoteById(noteId, uid);
-    setNote(loaded);
-    if (loaded) {
-      setSelectedStars(loaded.userRating ?? 5);
-      const following = await Repository.isFollowing(uid, loaded.authorId);
-      setIsFollowingAuthor(following);
+    setLoadError(null);
+    if (!shareService.isValidNoteId(noteId)) {
+      setNote(null);
+      setLoadError('The shared note link is invalid.');
+      setLoading(false);
+      return;
     }
-    setLoading(false);
+    try {
+      const uid = user?.id ?? '';
+      const loaded = await Repository.getNoteById(noteId, uid);
+      setNote(loaded);
+      if (loaded) {
+        setSelectedStars(loaded.userRating ?? 5);
+        const following = uid ? await Repository.isFollowing(uid, loaded.authorId) : false;
+        setIsFollowingAuthor(following);
+      } else {
+        setLoadError(
+          'This note may have been deleted, set to private, or you do not have permission to view it.'
+        );
+      }
+    } catch {
+      setNote(null);
+      setLoadError('Unable to load this note right now. Please check your connection and try again.');
+    } finally {
+      setLoading(false);
+    }
   }, [noteId, user?.id]);
 
   useEffect(() => {
-    Repository.incrementNoteViews(noteId).catch(() => {});
+    if (shareService.isValidNoteId(noteId)) {
+      Repository.incrementNoteViews(noteId).catch(() => {});
+    }
     loadNote();
   }, [noteId, loadNote]);
 
@@ -148,12 +170,53 @@ export const NoteDetailsScreen: React.FC<Props> = ({ route, navigation }) => {
     setIsFollowingAuthor(next);
   };
 
-  if (loading || !note) {
+  const handleShareNote = async () => {
+    if (!note) return;
+    try {
+      const res = await shareService.shareNote(note);
+      if (res.blockedReason) {
+        Alert.alert('Cannot Share Private Note', res.blockedReason);
+      }
+    } catch (e: unknown) {
+      Alert.alert(
+        'Share Failed',
+        e instanceof Error ? e.message : 'Unable to open the share sheet right now.'
+      );
+    }
+  };
+
+  if (loading) {
     return (
       <SafeAreaView style={[styles.container, { backgroundColor: theme.colors.bg }]}>
         <ScreenHeader title="Note Detail" onBack={() => navigation.goBack()} />
         <View style={styles.center}>
           <ActivityIndicator size="large" color={theme.colors.primary} />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!note) {
+    return (
+      <SafeAreaView style={[styles.container, { backgroundColor: theme.colors.bg }]}>
+        <ScreenHeader title="Note Detail" onBack={() => navigation.goBack()} />
+        <View style={[styles.center, { padding: Spacing.xl }]}>
+          <EmptyState
+            icon="file-text"
+            title="Note Unavailable"
+            subtitle={
+              loadError ??
+              'This note may have been deleted, set to private, or the link is invalid.'
+            }
+            actionLabel="Go Back"
+            onAction={() => {
+              if (navigation.canGoBack()) {
+                navigation.goBack();
+              } else {
+                navigation.replace('MainTabs');
+              }
+            }}
+          />
         </View>
       </SafeAreaView>
     );
@@ -173,13 +236,24 @@ export const NoteDetailsScreen: React.FC<Props> = ({ route, navigation }) => {
         title="Note Detail"
         onBack={() => navigation.goBack()}
         rightElement={
-          <TouchableOpacity onPress={handleToggleBookmark} style={styles.headerAction}>
-            <Icon
-              name={note.isBookmarked ? 'bookmark-filled' : 'bookmark'}
-              size={20}
-              color={note.isBookmarked ? theme.colors.primary : theme.colors.text}
-            />
-          </TouchableOpacity>
+          <View style={styles.headerActionsRow}>
+            <TouchableOpacity
+              accessibilityLabel="Share Note Link"
+              onPress={handleShareNote}
+              style={styles.headerAction}>
+              <Icon name="share" size={20} color={theme.colors.text} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              accessibilityLabel="Bookmark Note"
+              onPress={handleToggleBookmark}
+              style={styles.headerAction}>
+              <Icon
+                name={note.isBookmarked ? 'bookmark-filled' : 'bookmark'}
+                size={20}
+                color={note.isBookmarked ? theme.colors.primary : theme.colors.text}
+              />
+            </TouchableOpacity>
+          </View>
         }
       />
 
@@ -647,6 +721,7 @@ export const NoteDetailsScreen: React.FC<Props> = ({ route, navigation }) => {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  headerActionsRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   headerAction: { padding: 6 },
   scroll: { padding: Spacing.lg, paddingBottom: 110, gap: 14 },
   previewCard: { padding: 12, gap: 10 },

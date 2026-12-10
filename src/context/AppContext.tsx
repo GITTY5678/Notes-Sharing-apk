@@ -1,6 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { Linking } from 'react-native';
 import { Repository } from '../database/repository';
 import { isSupabaseConfigured, registerSupabaseAutoRefresh, supabase } from '../lib/supabase';
+import { parseNoteIdFromUrl } from '../services/shareService';
 import { AppTheme, DarkTheme, LightTheme } from '../theme/tokens';
 import { ThemeMode, User, UserPreferences } from '../types/models';
 
@@ -20,6 +22,8 @@ interface AppContextValue {
   bumpDataVersion: () => void;
   bootReady: boolean;
   logout: () => Promise<void>;
+  pendingSharedNoteId: string | null;
+  setPendingSharedNoteId: (id: string | null) => void;
 }
 
 const defaultPrefs: UserPreferences = {
@@ -50,6 +54,8 @@ const AppContext = createContext<AppContextValue>({
   bumpDataVersion: () => {},
   bootReady: false,
   logout: async () => {},
+  pendingSharedNoteId: null,
+  setPendingSharedNoteId: () => {},
 });
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -60,6 +66,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [bookmarkCount, setBookmarkCount] = useState(0);
   const [dataVersion, setDataVersion] = useState(0);
   const [bootReady, setBootReady] = useState(false);
+  const [pendingSharedNoteId, setPendingSharedNoteId] = useState<string | null>(null);
 
   const loadBadges = useCallback(async (u: User | null) => {
     if (!u) {
@@ -84,6 +91,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     registerSupabaseAutoRefresh();
     (async () => {
       try {
+        const initialUrl = await Linking.getInitialURL().catch(() => null);
+        const initialNoteId = parseNoteIdFromUrl(initialUrl);
+        if (active && initialNoteId) {
+          setPendingSharedNoteId(initialNoteId);
+        }
         await Repository.init();
         const [prefs, sessionUser] = await Promise.all([
           Repository.getPreferences(),
@@ -189,6 +201,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         bumpDataVersion,
         bootReady,
         logout,
+        pendingSharedNoteId,
+        setPendingSharedNoteId,
       }}>
       {children}
     </AppContext.Provider>

@@ -1,11 +1,17 @@
-import React from 'react';
-import { StyleSheet, TouchableOpacity, View } from 'react-native';
-import { NavigationContainer, DefaultTheme, DarkTheme as NavDarkTheme } from '@react-navigation/native';
+import React, { useEffect } from 'react';
+import { Linking, StyleSheet, TouchableOpacity, View } from 'react-native';
+import {
+  NavigationContainer,
+  DefaultTheme,
+  DarkTheme as NavDarkTheme,
+  createNavigationContainerRef,
+} from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator, BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon, IconName } from '../components/Icons';
-import { useTheme } from '../context/AppContext';
+import { useApp, useTheme } from '../context/AppContext';
+import { parseNoteIdFromUrl } from '../services/shareService';
 import { MainTabParamList, RootStackParamList } from './types';
 
 import { SplashScreen } from '../screens/auth/SplashScreen';
@@ -29,6 +35,7 @@ import { AIQuizSimplifierScreen } from '../screens/ai/AIQuizSimplifierScreen';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const Tab = createBottomTabNavigator<MainTabParamList>();
+export const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
 const EmptyComponent = () => null;
 
@@ -115,6 +122,20 @@ const MainTabs: React.FC = () => {
 
 export const RootNavigator: React.FC = () => {
   const theme = useTheme();
+  const { user, setPendingSharedNoteId } = useApp();
+
+  useEffect(() => {
+    const sub = Linking.addEventListener('url', ({ url }) => {
+      const noteId = parseNoteIdFromUrl(url);
+      if (!noteId) return;
+      if (user && navigationRef.isReady()) {
+        navigationRef.navigate('NoteDetails', { noteId });
+      } else {
+        setPendingSharedNoteId(noteId);
+      }
+    });
+    return () => sub.remove();
+  }, [user, setPendingSharedNoteId]);
   const navTheme = theme.isDark
     ? {
         ...NavDarkTheme,
@@ -140,7 +161,7 @@ export const RootNavigator: React.FC = () => {
       };
 
   return (
-    <NavigationContainer theme={navTheme}>
+    <NavigationContainer ref={navigationRef} theme={navTheme}>
       <Stack.Navigator
         initialRouteName="Splash"
         screenOptions={{

@@ -21,7 +21,7 @@ type Props = NativeStackScreenProps<RootStackParamList, 'Login'>;
 
 export const LoginScreen: React.FC<Props> = ({ navigation }) => {
   const theme = useTheme();
-  const { setUser } = useApp();
+  const { setUser, pendingSharedNoteId, setPendingSharedNoteId } = useApp();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -42,7 +42,16 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
     try {
       const loggedIn = await Repository.login(identifier, password);
       setUser(loggedIn);
-      navigation.replace('MainTabs');
+      if (pendingSharedNoteId) {
+        const targetId = pendingSharedNoteId;
+        setPendingSharedNoteId(null);
+        navigation.reset({
+          index: 1,
+          routes: [{ name: 'MainTabs' }, { name: 'NoteDetails', params: { noteId: targetId } }],
+        });
+      } else {
+        navigation.replace('MainTabs');
+      }
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Unable to sign in.');
     } finally {
