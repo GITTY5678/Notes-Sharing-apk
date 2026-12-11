@@ -242,11 +242,14 @@ export const UploadNoteScreen: React.FC<Props> = ({ route, navigation }) => {
           { text: 'OK', onPress: () => navigation.goBack() },
         ]);
       } else {
+        const lowerName = fileName.toLowerCase();
         const format: NoteFormat = mimeType.startsWith('image/')
           ? 'Image'
-          : mimeType.includes('pdf')
+          : mimeType.includes('pdf') || lowerName.endsWith('.pdf')
             ? 'PDF'
-            : 'DOC';
+            : mimeType.startsWith('text/') || lowerName.endsWith('.txt')
+              ? 'TXT'
+              : 'DOC';
         await Repository.createNote({
           authorId: user.id,
           title,
@@ -314,17 +317,25 @@ export const UploadNoteScreen: React.FC<Props> = ({ route, navigation }) => {
               <TouchableOpacity
                 activeOpacity={0.82}
                 onPress={() =>
-                  handlePickFile(['application/pdf', 'image/png', 'image/jpeg', 'image/webp'])
+                  handlePickFile([
+                    'application/pdf',
+                    'text/plain',
+                    'application/msword',
+                    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                    'image/png',
+                    'image/jpeg',
+                    'image/webp',
+                  ])
                 }
                 style={styles.dropInner}>
                 <View style={[styles.uploadCircle, { backgroundColor: theme.colors.primarySoft }]}>
                   <Icon name="upload" size={26} color={theme.colors.primary} />
                 </View>
                 <Text style={[styles.dropTitle, { color: theme.colors.text }]}>
-                  Tap to upload PDF or images
+                  Tap to upload PDF, Word, or TXT
                 </Text>
                 <Text style={[styles.dropSub, { color: theme.colors.textMuted }]}>
-                  Supports PDF, PNG, JPG up to 50MB from Android storage
+                  Supports PDF, Word (.doc/.docx), TXT, PNG, JPG up to 50MB
                 </Text>
               </TouchableOpacity>
 
@@ -355,7 +366,13 @@ export const UploadNoteScreen: React.FC<Props> = ({ route, navigation }) => {
                   </Text>
                   <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: 2 }}>
                     {formatBytes(fileSize)} • {pageCount} {pageCount === 1 ? 'Page' : 'Pages'} •{' '}
-                    {mimeType.includes('pdf') ? 'PDF' : 'Image'}
+                    {mimeType.includes('pdf') || fileName.toLowerCase().endsWith('.pdf')
+                      ? 'PDF'
+                      : mimeType.startsWith('text/') || fileName.toLowerCase().endsWith('.txt')
+                        ? 'TXT'
+                        : mimeType.includes('word') || /\.docx?$/i.test(fileName)
+                          ? 'Word'
+                          : 'Image'}
                   </Text>
                 </View>
                 <Icon name="check-circle" size={20} color={theme.colors.success} />

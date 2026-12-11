@@ -25,7 +25,7 @@ type Props = NativeStackScreenProps<RootStackParamList, 'AICopilotHub'>;
 
 export const AICopilotHubScreen: React.FC<Props> = ({ route, navigation }) => {
   const theme = useTheme();
-  const { user, preferences } = useApp();
+  const { user } = useApp();
 
   const [notes, setNotes] = useState<Note[]>([]);
   const [activeNote, setActiveNote] = useState<Note | null>(null);
@@ -51,14 +51,12 @@ export const AICopilotHubScreen: React.FC<Props> = ({ route, navigation }) => {
           id: 'welcome',
           role: 'assistant',
           text: `Loaded "${chosen.title}" (${chosen.pageCount} pages). Ask anything grounded in these notes or launch Flashcards, Practice Quiz, or ELI5 Simplifier above.`,
-          citation: preferences.aiApiKey
-            ? `Live API • ${chosen.subjectCode}`
-            : `Local Study Engine • ${chosen.subjectCode}`,
+          citation: `NoteNest AI • ${chosen.subjectCode}`,
           timestamp: 'Just now',
         },
       ]);
     }
-  }, [user?.id, route.params?.noteId, preferences.aiApiKey]);
+  }, [user?.id, route.params?.noteId]);
 
   useEffect(() => {
     loadNotes();
@@ -77,7 +75,10 @@ export const AICopilotHubScreen: React.FC<Props> = ({ route, navigation }) => {
     setMessages(prev => [...prev, userMsg]);
     setThinking(true);
     try {
-      const reply = await Repository.askStudyCopilot(activeNote, q);
+      const history = messages
+        .filter(m => m.id !== 'welcome')
+        .map(m => ({ role: m.role, content: m.text }));
+      const reply = await Repository.askStudyCopilot(activeNote, q, history);
       setMessages(prev => [
         ...prev,
         {
@@ -94,8 +95,6 @@ export const AICopilotHubScreen: React.FC<Props> = ({ route, navigation }) => {
     }
   };
 
-  const isLiveApi = Boolean(preferences.aiApiEndpoint && preferences.aiApiKey);
-
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.colors.bg }]}>
       <ScreenHeader
@@ -103,9 +102,9 @@ export const AICopilotHubScreen: React.FC<Props> = ({ route, navigation }) => {
         onBack={() => navigation.goBack()}
         rightElement={
           <Pill
-            label={isLiveApi ? 'LIVE API' : 'LOCAL AI'}
-            bg={isLiveApi ? theme.colors.successSoft : theme.colors.primarySoft}
-            color={isLiveApi ? theme.colors.success : theme.colors.primary}
+            label="AI COPILOT"
+            bg={theme.colors.primarySoft}
+            color={theme.colors.primary}
             icon="sparkles"
           />
         }
@@ -119,13 +118,13 @@ export const AICopilotHubScreen: React.FC<Props> = ({ route, navigation }) => {
           <Card style={styles.heroCard}>
             <View style={styles.heroTop}>
               <Pill
-                label={isLiveApi ? 'LIVE AI ENGINE CONNECTED' : 'LOCAL STUDY ENGINE'}
+                label="BUILT-IN STUDY ASSISTANT"
                 bg={theme.colors.warningSoft}
                 color={theme.colors.warning}
                 icon="zap"
               />
               <Text style={{ color: theme.colors.textMuted, fontSize: 11, fontWeight: '600' }}>
-                {isLiveApi ? preferences.aiModel : 'Offline Ready'}
+                Source-Aware
               </Text>
             </View>
             <Text style={[styles.heroTitle, { color: theme.colors.text }]}>
@@ -231,7 +230,7 @@ export const AICopilotHubScreen: React.FC<Props> = ({ route, navigation }) => {
               Copilot Note Assistant
             </Text>
             <Text style={{ color: theme.colors.primary, fontSize: 11, fontWeight: '700' }}>
-              ● {isLiveApi ? 'LIVE RAG' : 'LOCAL GROUNDED'}
+              ● SOURCE-GROUNDED
             </Text>
           </View>
 

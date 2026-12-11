@@ -110,7 +110,7 @@ export interface Database {
           semester_id: string | null;
           file_name: string;
           file_path: string;
-          file_type: 'PDF' | 'Handwritten' | 'Image' | 'DOC';
+          file_type: 'PDF' | 'Handwritten' | 'Image' | 'DOC' | 'TXT';
           mime_type: string;
           file_size: number;
           page_count: number;
@@ -138,7 +138,7 @@ export interface Database {
           semester_id?: string | null;
           file_name: string;
           file_path: string;
-          file_type?: 'PDF' | 'Handwritten' | 'Image' | 'DOC';
+          file_type?: 'PDF' | 'Handwritten' | 'Image' | 'DOC' | 'TXT';
           mime_type?: string;
           file_size?: number;
           page_count?: number;

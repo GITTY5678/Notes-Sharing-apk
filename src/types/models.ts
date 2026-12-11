@@ -49,7 +49,7 @@ export interface Topic {
 }
 
 export type NoteVisibility = 'private' | 'study_group' | 'class' | 'public';
-export type NoteFormat = 'PDF' | 'Handwritten' | 'Image' | 'DOC';
+export type NoteFormat = 'PDF' | 'Handwritten' | 'Image' | 'DOC' | 'TXT';
 
 export interface Note {
   id: string;
@@ -209,6 +209,34 @@ export interface SearchSuggestion {
   id: string;
   label: string;
   subtitle?: string;
+}
+
+export interface SharedUserSummary {
+  id: string;
+  fullName: string;
+  handle: string;
+  department: string;
+  university: string;
+  avatarUri: string | null;
+  avatarInitials: string;
+  avatarColor: string;
+}
+
+export interface SharedNoteRecord {
+  id: string;
+  noteId: string;
+  noteTitle: string;
+  noteFormat: NoteFormat;
+  subjectName: string;
+  senderId: string;
+  senderName: string;
+  recipientId: string;
+  recipientName: string;
+  recipientDepartment: string;
+  recipientInitials: string;
+  recipientColor: string;
+  message: string;
+  createdAt: string;
 }
 
 export interface SearchFilters {

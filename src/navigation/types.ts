@@ -26,6 +26,7 @@ export type RootStackParamList = {
   NoteDetails: { noteId: string };
   UploadNote: { editNoteId?: string } | undefined;
   MyUploads: undefined;
+  SharedNotes: undefined;
   Notifications: undefined;
   EditProfile: undefined;
   AuthorProfile: { authorId: string };

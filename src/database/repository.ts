@@ -9,6 +9,7 @@ import { notificationService } from '../services/notificationService';
 import { preferenceService } from '../services/preferenceService';
 import { quizService } from '../services/quizService';
 import { searchService } from '../services/searchService';
+import { shareService } from '../services/shareService';
 import {
   ExamPlanItem,
   Flashcard,
@@ -639,6 +640,18 @@ export const Repository = {
 
   async getSearchSuggestions(query: string, limit = 12) {
     return searchService.getSuggestions(query, limit);
+  },
+
+  async searchUsersForShare(query: string, excludeUserId: string) {
+    return shareService.searchUsersByName(query, excludeUserId);
+  },
+
+  async shareNoteDirectly(noteId: string, recipientId: string, message?: string) {
+    return shareService.shareNoteWithUser({ noteId, recipientId, message });
+  },
+
+  async getSharedNotesHistory(userId: string, direction: 'sent' | 'received') {
+    return shareService.getSharedNotesHistory(userId, direction);
   },
 
   async getNotesByAuthor(authorId: string, viewerUserId: string): Promise<Note[]> {
@@ -1290,16 +1303,12 @@ export const Repository = {
     return aiStudyService.generateContextualQuiz(note, requestedCount);
   },
 
-  // --- AI Study Copilot (Document-Context-Aware + Edge Function / Optional Live API) ---
+  // --- AI Study Copilot (Built-in Server-Side AI + Explicit Local Document Fallback) ---
   async askStudyCopilot(
     note: Note,
-    prompt: string
+    prompt: string,
+    history: Array<{ role: 'user' | 'assistant'; content: string }> = []
   ): Promise<{ text: string; formula?: string; citation: string; mode: string }> {
-    const prefs = await this.getPreferences();
-    return aiStudyService.answerQuestionFromNote(note, prompt, {
-      endpoint: prefs.aiApiEndpoint,
-      apiKey: prefs.aiApiKey,
-      model: prefs.aiModel,
-    });
+    return aiStudyService.answerQuestionFromNote(note, prompt, history);
   },
 };

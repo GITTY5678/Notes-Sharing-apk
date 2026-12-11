@@ -29,6 +29,7 @@ import { NotificationsScreen } from '../screens/notifications/NotificationsScree
 import { ProfileSettingsScreen } from '../screens/profile/ProfileSettingsScreen';
 import { EditProfileScreen } from '../screens/profile/EditProfileScreen';
 import { AuthorProfileScreen } from '../screens/profile/AuthorProfileScreen';
+import { SharedNotesScreen } from '../screens/profile/SharedNotesScreen';
 import { AICopilotHubScreen } from '../screens/ai/AICopilotHubScreen';
 import { AIFlashcardsScreen } from '../screens/ai/AIFlashcardsScreen';
 import { AIQuizSimplifierScreen } from '../screens/ai/AIQuizSimplifierScreen';
@@ -177,6 +178,7 @@ export const RootNavigator: React.FC = () => {
         <Stack.Screen name="NoteDetails" component={NoteDetailsScreen} />
         <Stack.Screen name="UploadNote" component={UploadNoteScreen} />
         <Stack.Screen name="MyUploads" component={MyUploadsScreen} />
+        <Stack.Screen name="SharedNotes" component={SharedNotesScreen} />
         <Stack.Screen name="Notifications" component={NotificationsScreen} />
         <Stack.Screen name="EditProfile" component={EditProfileScreen} />
         <Stack.Screen name="AuthorProfile" component={AuthorProfileScreen} />

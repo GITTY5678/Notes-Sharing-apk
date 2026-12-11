@@ -152,6 +152,14 @@ export const SCHEMA_STATEMENTS: string[] = [
     subtitle TEXT NOT NULL,
     status TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS note_shares (
+    id TEXT PRIMARY KEY,
+    note_id TEXT NOT NULL,
+    sender_id TEXT NOT NULL,
+    recipient_id TEXT NOT NULL,
+    message TEXT DEFAULT '',
+    created_at TEXT NOT NULL
+  )`,
 ];
 
 export function hashLocalPassword(raw: string): string {

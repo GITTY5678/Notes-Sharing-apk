@@ -327,7 +327,15 @@ class NoteNestNativeModule(private val reactContext: ReactApplicationContext) :
         } else {
           putExtra(
             Intent.EXTRA_MIME_TYPES,
-            arrayOf("application/pdf", "image/png", "image/jpeg", "image/webp")
+            arrayOf(
+              "application/pdf",
+              "text/plain",
+              "application/msword",
+              "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+              "image/png",
+              "image/jpeg",
+              "image/webp"
+            )
           )
         }
       }
@@ -644,6 +652,67 @@ class NoteNestNativeModule(private val reactContext: ReactApplicationContext) :
     } catch (e: Exception) {
       promise.reject("READ_BASE64_ERROR", e.message, e)
     }
+  }
+
+  @ReactMethod
+  fun extractDocumentText(filePath: String, mimeType: String, promise: Promise) {
+    Thread {
+      try {
+        val cleanPath = filePath.removePrefix("file://")
+        val file = File(cleanPath)
+        if (!file.exists()) {
+          promise.reject("FILE_NOT_FOUND", "File not found at: $cleanPath")
+          return@Thread
+        }
+        val lower = file.name.lowercase()
+        val mime = mimeType.lowercase()
+        var extracted = ""
+        var pageCount = 1
+
+        if (mime.contains("pdf") || lower.endsWith(".pdf")) {
+          PDFBoxResourceLoader.init(reactContext)
+          PDDocument.load(file).use { doc ->
+            pageCount = doc.numberOfPages.coerceAtLeast(1)
+            val stripper = PDFTextStripper().apply { sortByPosition = true }
+            extracted = stripper.getText(doc) ?: ""
+          }
+        } else if (mime.startsWith("text/") || lower.endsWith(".txt")) {
+          extracted = file.readText(Charsets.UTF_8)
+          pageCount = ((extracted.length / 2200) + 1).coerceAtLeast(1)
+        } else if (
+          mime.contains("wordprocessingml") ||
+          lower.endsWith(".docx")
+        ) {
+          java.util.zip.ZipFile(file).use { zip ->
+            val entry = zip.getEntry("word/document.xml")
+            if (entry != null) {
+              val xml = zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+              val withBreaks = xml
+                .replace(Regex("</w:p>"), "\n")
+                .replace(Regex("<w:br[^>]*/>"), "\n")
+                .replace(Regex("<[^>]+>"), " ")
+                .replace("&amp;", "&")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&apos;", "'")
+              extracted = withBreaks
+              pageCount = ((extracted.length / 2200) + 1).coerceAtLeast(1)
+            }
+          }
+        }
+
+        val trimmed = extracted.replace(Regex("[ \\t]+"), " ").replace(Regex("\\n{3,}"), "\n\n").trim()
+        val capped = if (trimmed.length > 60000) trimmed.substring(0, 60000) else trimmed
+        val map = Arguments.createMap()
+        map.putString("text", capped)
+        map.putInt("pageCount", pageCount)
+        map.putBoolean("isScanned", capped.length < 20)
+        promise.resolve(map)
+      } catch (e: Exception) {
+        promise.reject("DOC_TEXT_EXTRACT_ERROR", e.message, e)
+      }
+    }.start()
   }
 
   @ReactMethod

@@ -385,14 +385,17 @@ export const notesService = {
       mimeType: input.mimeType,
     });
 
-    // 2. Extract readable text from uploaded PDF so AI Study Copilot has true document context
+    // 2. Extract readable text from uploaded PDF, TXT, or Word (.docx) so AI Study Copilot & preview have true content
     let extractedBody = '';
+    const lowerFile = input.fileName.toLowerCase();
     if (
       input.mimeType.includes('pdf') ||
-      input.fileName.toLowerCase().endsWith('.pdf')
+      input.mimeType.startsWith('text/') ||
+      input.mimeType.includes('word') ||
+      /\.(pdf|txt|docx)$/i.test(lowerFile)
     ) {
       try {
-        const extracted = await NoteNestNative.extractPdfText(input.filePath);
+        const extracted = await NoteNestNative.extractDocumentText(input.filePath, input.mimeType);
         if (extracted.text && !extracted.isScanned) {
           extractedBody = extracted.text;
         }

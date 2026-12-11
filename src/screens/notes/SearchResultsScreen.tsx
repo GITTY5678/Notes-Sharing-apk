@@ -20,13 +20,40 @@ import { MainTabParamList, RootStackParamList } from '../../navigation/types';
 import { Radius, Spacing } from '../../theme/tokens';
 import { Note, NoteFormat, SearchFilters, SearchSuggestion, Semester, Subject } from '../../types/models';
 
-const FORMATS: NoteFormat[] = ['PDF', 'Handwritten', 'Image', 'DOC'];
+const FORMATS: NoteFormat[] = ['PDF', 'DOC', 'TXT', 'Handwritten', 'Image'];
+const CORE_DEPARTMENTS = [
+  'Computer Science',
+  'Information Technology',
+  'Electronics and Communication',
+  'Electrical and Electronics',
+  'Mechanical',
+  'Civil',
+];
 const SORT_OPTIONS: Array<{ key: SearchFilters['sortBy']; label: string }> = [
   { key: 'relevant', label: 'Most Relevant' },
   { key: 'rating', label: 'Highest Rated' },
   { key: 'downloads', label: 'Most Downloaded' },
   { key: 'newest', label: 'Newest' },
 ];
+
+function departmentMatches(selectedDept: string, subjectDept: string, subjectName: string): boolean {
+  const target = selectedDept.toLowerCase().trim();
+  const sDept = (subjectDept || '').toLowerCase().trim();
+  const sName = (subjectName || '').toLowerCase().trim();
+  if (!target) return true;
+  if (sDept === target || sDept.includes(target) || target.includes(sDept)) return true;
+  if (sName.includes(target)) return true;
+  if (target === 'electronics and communication' && (sDept.includes('electronic') || sName.includes('electronic'))) {
+    return true;
+  }
+  if (target === 'electrical and electronics' && (sDept.includes('electrical') || sDept.includes('electronic'))) {
+    return true;
+  }
+  if (target === 'mechanical' && (sDept.includes('mech') || sName.includes('fluid') || sName.includes('thermo'))) {
+    return true;
+  }
+  return false;
+}
 
 export const SearchResultsScreen: React.FC = () => {
   const theme = useTheme();
@@ -35,6 +62,7 @@ export const SearchResultsScreen: React.FC = () => {
   const route = useRoute<RouteProp<MainTabParamList, 'ExploreTab'>>();
 
   const [query, setQuery] = useState(route.params?.initialQuery ?? '');
+  const [selectedDepartment, setSelectedDepartment] = useState<string | null>(null);
   const [subjectId, setSubjectId] = useState<string | null>(route.params?.initialSubjectId ?? null);
   const [semesterId, setSemesterId] = useState<string | null>(route.params?.initialSemesterId ?? null);
   const [authorId, setAuthorId] = useState<string | null>(route.params?.initialAuthorId ?? null);
@@ -134,6 +162,7 @@ export const SearchResultsScreen: React.FC = () => {
 
   const clearFilters = () => {
     setQuery('');
+    setSelectedDepartment(null);
     setSubjectId(null);
     setSemesterId(null);
     setAuthorId(null);
@@ -150,7 +179,74 @@ export const SearchResultsScreen: React.FC = () => {
     runSearch();
   };
 
-  const hasFilters = Boolean(query || subjectId || semesterId || authorId || format);
+  // Dynamically derive department list from existing subjects + standard departments
+  const departments = React.useMemo(() => {
+    const map = new Map<string, string>();
+    for (const d of CORE_DEPARTMENTS) {
+      map.set(d.toLowerCase(), d);
+    }
+    for (const s of subjects) {
+      const dep = (s.department || '').trim();
+      if (dep && dep.toLowerCase() !== 'general' && !map.has(dep.toLowerCase())) {
+        // Avoid duplicating e.g. "Mechanical Engineering" if "Mechanical" is already present unless distinct
+        const alreadyCovered = Array.from(map.keys()).some(
+          k => dep.toLowerCase().includes(k) || k.includes(dep.toLowerCase())
+        );
+        if (!alreadyCovered) {
+          map.set(dep.toLowerCase(), dep);
+        }
+      }
+    }
+    return Array.from(map.values());
+  }, [subjects]);
+
+  const subjectById = React.useMemo(() => {
+    const m = new Map<string, Subject>();
+    for (const s of subjects) m.set(s.id, s);
+    return m;
+  }, [subjects]);
+
+  // Filter fetched notes by selected Department cleanly
+  const filteredResults = React.useMemo(() => {
+    if (!selectedDepartment) return results;
+    return results.filter(n => {
+      const sub = subjectById.get(n.subjectId);
+      return departmentMatches(selectedDepartment, sub?.department ?? '', n.subjectName);
+    });
+  }, [results, selectedDepartment, subjectById]);
+
+  // Show clickable Subject Cards after selecting a Semester (before drilling into a Subject)
+  const showingSubjectsList =
+    Boolean(semesterId) && !subjectId && !query.trim() && !authorId;
+
+  const subjectCards = React.useMemo(() => {
+    if (!showingSubjectsList) return [];
+    const counts = new Map<string, number>();
+    for (const n of filteredResults) {
+      if (n.subjectId) {
+        counts.set(n.subjectId, (counts.get(n.subjectId) ?? 0) + 1);
+      }
+    }
+
+    const matchingSubjects = subjects.filter(s => {
+      if (selectedDepartment && !departmentMatches(selectedDepartment, s.department, s.name)) {
+        return false;
+      }
+      return (counts.get(s.id) ?? 0) > 0 || Boolean(selectedDepartment);
+    });
+
+    // If subjects exist with notes in this semester, prioritize subjects with notes first
+    return matchingSubjects
+      .map(s => ({
+        subject: s,
+        noteCount: counts.get(s.id) ?? 0,
+      }))
+      .filter(item => item.noteCount > 0 || matchingSubjects.length <= 12)
+      .sort((a, b) => b.noteCount - a.noteCount || a.subject.name.localeCompare(b.subject.name));
+  }, [showingSubjectsList, filteredResults, subjects, selectedDepartment]);
+
+  const activeSubject = subjectId ? subjectById.get(subjectId) ?? null : null;
+  const hasFilters = Boolean(query || selectedDepartment || subjectId || semesterId || authorId || format);
   const currentSortLabel = SORT_OPTIONS.find(s => s.key === sortBy)?.label ?? 'Most Relevant';
 
   return (
@@ -216,33 +312,39 @@ export const SearchResultsScreen: React.FC = () => {
         )}
       </View>
 
-      {/* Filter Chips: Subjects */}
+      {/* Filter Chips: Departments */}
       <View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
           <TouchableOpacity
-            onPress={() => setSubjectId(null)}
+            onPress={() => {
+              setSelectedDepartment(null);
+              setSubjectId(null);
+            }}
             style={[
               styles.chip,
               {
-                backgroundColor: !subjectId ? theme.colors.primary : theme.colors.surface,
-                borderColor: !subjectId ? theme.colors.primary : theme.colors.border,
+                backgroundColor: !selectedDepartment ? theme.colors.primary : theme.colors.surface,
+                borderColor: !selectedDepartment ? theme.colors.primary : theme.colors.border,
               },
             ]}>
             <Text
               style={{
-                color: !subjectId ? theme.colors.onPrimary : theme.colors.textSecondary,
+                color: !selectedDepartment ? theme.colors.onPrimary : theme.colors.textSecondary,
                 fontSize: 12,
                 fontWeight: '700',
               }}>
-              All Subjects
+              All Departments
             </Text>
           </TouchableOpacity>
-          {subjects.map(s => {
-            const active = subjectId === s.id;
+          {departments.map(dept => {
+            const active = selectedDepartment === dept;
             return (
               <TouchableOpacity
-                key={s.id}
-                onPress={() => setSubjectId(active ? null : s.id)}
+                key={dept}
+                onPress={() => {
+                  setSelectedDepartment(active ? null : dept);
+                  setSubjectId(null);
+                }}
                 style={[
                   styles.chip,
                   {
@@ -256,7 +358,7 @@ export const SearchResultsScreen: React.FC = () => {
                     fontSize: 12,
                     fontWeight: '700',
                   }}>
-                  {s.name}
+                  {dept}
                 </Text>
               </TouchableOpacity>
             );
@@ -265,12 +367,15 @@ export const SearchResultsScreen: React.FC = () => {
 
         {/* Secondary Filter Chips: Semesters + Formats */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-          {semesters.slice(0, 6).map(sem => {
+          {semesters.map(sem => {
             const active = semesterId === sem.id;
             return (
               <TouchableOpacity
                 key={sem.id}
-                onPress={() => setSemesterId(active ? null : sem.id)}
+                onPress={() => {
+                  setSemesterId(active ? null : sem.id);
+                  setSubjectId(null);
+                }}
                 style={[
                   styles.chipSm,
                   {
@@ -319,7 +424,18 @@ export const SearchResultsScreen: React.FC = () => {
       {/* Results Count + Sort Bar */}
       <View style={styles.metaBar}>
         <Text style={[styles.countText, { color: theme.colors.textSecondary }]}>
-          Showing <Text style={{ fontWeight: '800', color: theme.colors.text }}>{results.length}</Text> notes
+          {showingSubjectsList ? (
+            <>
+              Showing <Text style={{ fontWeight: '800', color: theme.colors.text }}>{subjectCards.length}</Text>{' '}
+              {subjectCards.length === 1 ? 'subject' : 'subjects'} ({filteredResults.length}{' '}
+              {filteredResults.length === 1 ? 'note' : 'notes'})
+            </>
+          ) : (
+            <>
+              Showing <Text style={{ fontWeight: '800', color: theme.colors.text }}>{filteredResults.length}</Text>{' '}
+              {filteredResults.length === 1 ? 'note' : 'notes'}
+            </>
+          )}
         </Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           {hasFilters && (
@@ -373,9 +489,68 @@ export const SearchResultsScreen: React.FC = () => {
         </View>
       )}
 
-      {/* Results List */}
+      {/* Back to Subjects Bar when viewing a drilled-down Subject */}
+      {subjectId && (
+        <View style={styles.subjectBreadcrumbRow}>
+          <TouchableOpacity
+            onPress={() => setSubjectId(null)}
+            style={[
+              styles.backToSubjectsBtn,
+              { backgroundColor: theme.colors.primarySoft },
+            ]}>
+            <Icon name="arrow-left" size={14} color={theme.colors.primary} />
+            <Text style={{ color: theme.colors.primary, fontSize: 12, fontWeight: '700' }}>
+              {semesterId ? 'Back to Subjects' : 'All Subjects'}
+            </Text>
+          </TouchableOpacity>
+          {activeSubject && (
+            <Text
+              style={{ color: theme.colors.text, fontSize: 13, fontWeight: '700', flex: 1 }}
+              numberOfLines={1}>
+              {activeSubject.name}
+            </Text>
+          )}
+        </View>
+      )}
+
+      {/* Subject Cards View (after selecting a Semester) OR Note Results List */}
+      {showingSubjectsList ? (
+        <FlatList
+          data={subjectCards}
+          keyExtractor={item => item.subject.id}
+          contentContainerStyle={styles.list}
+          showsVerticalScrollIndicator={false}
+          ListEmptyComponent={
+            <EmptyState
+              icon="folder"
+              title="No subjects available"
+              subtitle="Try selecting another department or semester, or upload a note to add notes here."
+              actionLabel="Clear Filters"
+              onAction={clearFilters}
+            />
+          }
+          renderItem={({ item }) => (
+            <Card
+              onPress={() => setSubjectId(item.subject.id)}
+              style={styles.subjectListCard}>
+              <View style={[styles.subjectFolderBox, { backgroundColor: theme.colors.primarySoft }]}>
+                <Icon name="folder" size={20} color={theme.colors.primary} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.subjectCardTitle, { color: theme.colors.text }]} numberOfLines={1}>
+                  {item.subject.name}
+                </Text>
+                <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: 2 }}>
+                  {item.subject.code} • {item.noteCount} {item.noteCount === 1 ? 'note' : 'notes'} available
+                </Text>
+              </View>
+              <Icon name="chevron-right" size={18} color={theme.colors.textMuted} />
+            </Card>
+          )}
+        />
+      ) : (
       <FlatList
-        data={results}
+        data={filteredResults}
         keyExtractor={item => item.id}
         contentContainerStyle={styles.list}
         showsVerticalScrollIndicator={false}
@@ -466,6 +641,7 @@ export const SearchResultsScreen: React.FC = () => {
           </Card>
         )}
       />
+      )}
     </SafeAreaView>
   );
 };
@@ -556,4 +732,33 @@ const styles = StyleSheet.create({
   statsRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 2 },
   statItem: { flexDirection: 'row', alignItems: 'center', gap: 3 },
   statBold: { fontSize: 12, fontWeight: '700' },
+  subjectBreadcrumbRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: Spacing.lg,
+    paddingBottom: 6,
+  },
+  backToSubjectsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: Radius.pill,
+  },
+  subjectListCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 14,
+  },
+  subjectFolderBox: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  subjectCardTitle: { fontSize: 15, fontWeight: '700' },
 });

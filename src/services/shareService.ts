@@ -1,6 +1,21 @@
 import { Share } from 'react-native';
-import { getSupabaseConfigStatus } from '../lib/supabase';
-import { Note } from '../types/models';
+import { getSupabaseConfigStatus, isSupabaseConfigured, supabase } from '../lib/supabase';
+import { Note, NoteFormat, SharedNoteRecord, SharedUserSummary } from '../types/models';
+
+const AVATAR_COLORS = ['#3A2FD0', '#7C3AED', '#059669', '#D97706', '#2563EB'];
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'U';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+function colorForId(id: string): string {
+  let sum = 0;
+  for (let i = 0; i < id.length; i++) sum += id.charCodeAt(i);
+  return AVATAR_COLORS[sum % AVATAR_COLORS.length];
+}
 
 declare const process: {
   env: {
@@ -106,5 +121,139 @@ export const shareService = {
     );
 
     return { shared: result.action === Share.sharedAction };
+  },
+
+  async searchUsersByName(rawQuery: string, excludeUserId: string): Promise<SharedUserSummary[]> {
+    if (!isSupabaseConfigured) return [];
+    const term = rawQuery.trim();
+    let q = supabase
+      .from('profiles')
+      .select('id, full_name, handle, department, university, avatar_url')
+      .neq('id', excludeUserId)
+      .order('full_name', { ascending: true })
+      .limit(15);
+
+    if (term.length > 0) {
+      const pattern = `%${term}%`;
+      q = q.or(`full_name.ilike.${pattern},handle.ilike.${pattern},email.ilike.${pattern}`);
+    }
+
+    const { data, error } = await q;
+    if (error || !data) return [];
+
+    return data
+      .filter(r => r.full_name?.trim())
+      .map(r => ({
+        id: r.id,
+        fullName: r.full_name.trim(),
+        handle: r.handle || '',
+        department: r.department || '',
+        university: r.university || '',
+        avatarUri: r.avatar_url,
+        avatarInitials: getInitials(r.full_name),
+        avatarColor: colorForId(r.id),
+      }));
+  },
+
+  async shareNoteWithUser(params: {
+    noteId: string;
+    recipientId: string;
+    message?: string;
+  }): Promise<string> {
+    if (!isSupabaseConfigured) {
+      throw new Error('Supabase must be configured to share notes directly with another user.');
+    }
+
+    const { data, error } = await (supabase.rpc as unknown as (
+      fn: string,
+      args: Record<string, unknown>
+    ) => Promise<{ data: string | null; error: { message: string; code?: string } | null }>)(
+      'share_note_with_user',
+      {
+        p_note_id: params.noteId,
+        p_recipient_id: params.recipientId,
+        p_message: (params.message ?? '').trim(),
+      }
+    );
+
+    if (error) {
+      if (
+        error.message.toLowerCase().includes('function') ||
+        error.message.toLowerCase().includes('note_shares')
+      ) {
+        throw new Error(
+          'Run migration 202612100001_txt_word_and_direct_shares.sql in your Supabase SQL Editor to enable direct user sharing.'
+        );
+      }
+      throw new Error(error.message || 'Unable to share note with this user.');
+    }
+
+    return String(data ?? '');
+  },
+
+  async getSharedNotesHistory(
+    userId: string,
+    direction: 'sent' | 'received'
+  ): Promise<SharedNoteRecord[]> {
+    if (!isSupabaseConfigured) return [];
+
+    const column = direction === 'sent' ? 'sender_id' : 'recipient_id';
+    const { data, error } = await (supabase.from as unknown as (t: string) => {
+      select: (s: string) => {
+        eq: (c: string, v: string) => {
+          order: (c: string, opts: { ascending: boolean }) => {
+            limit: (n: number) => Promise<{ data: Array<Record<string, unknown>> | null; error: { message: string } | null }>;
+          };
+        };
+      };
+    })('note_shares')
+      .select(
+        `
+        id,
+        note_id,
+        sender_id,
+        recipient_id,
+        message,
+        created_at,
+        notes:note_id ( title, file_type, subjects:subject_id ( name ) ),
+        sender:sender_id ( full_name, department ),
+        recipient:recipient_id ( full_name, department )
+      `
+      )
+      .eq(column, userId)
+      .order('created_at', { ascending: false })
+      .limit(50);
+
+    if (error || !data) return [];
+
+    return data.map(row => {
+      const noteObj = row.notes as {
+        title?: string;
+        file_type?: NoteFormat;
+        subjects?: { name?: string } | null;
+      } | null;
+      const senderObj = row.sender as { full_name?: string; department?: string } | null;
+      const recipientObj = row.recipient as { full_name?: string; department?: string } | null;
+      const recId = String(row.recipient_id ?? '');
+      const recName = recipientObj?.full_name?.trim() || 'Student';
+      const sendName = senderObj?.full_name?.trim() || 'Student';
+
+      return {
+        id: String(row.id),
+        noteId: String(row.note_id),
+        noteTitle: noteObj?.title || 'Shared Note',
+        noteFormat: (noteObj?.file_type ?? 'PDF') as NoteFormat,
+        subjectName: noteObj?.subjects?.name || 'General',
+        senderId: String(row.sender_id ?? ''),
+        senderName: sendName,
+        recipientId: recId,
+        recipientName: recName,
+        recipientDepartment: recipientObj?.department || senderObj?.department || '',
+        recipientInitials: getInitials(direction === 'sent' ? recName : sendName),
+        recipientColor: colorForId(direction === 'sent' ? recId : String(row.sender_id ?? '')),
+        message: String(row.message ?? ''),
+        createdAt: String(row.created_at ?? new Date().toISOString()),
+      };
+    });
   },
 };

@@ -495,11 +495,47 @@ export const aiStudyService = {
   ): Promise<{
     ok: boolean;
     cards: Array<{ tag: string; question: string; hint: string; answer: string; formula?: string }>;
+    sourceMode?: 'edge_function' | 'local_fallback';
     errorMessage?: string;
   }> {
     const ctx = await extractNoteSourceContext(note);
     if (!ctx.ok) {
       return { ok: false, cards: [], errorMessage: ctx.errorMessage };
+    }
+
+    // 1. Try built-in server-side AI Edge Function first
+    if (isSupabaseConfigured) {
+      try {
+        const { data, error } = await supabase.functions.invoke('ai-study-copilot', {
+          body: {
+            action: 'flashcards',
+            noteTitle: note.title,
+            subjectName: note.subjectName,
+            sourceText: ctx.text.slice(0, 14000),
+            count: maxCards,
+          },
+        });
+        if (!error && Array.isArray(data?.cards) && data.cards.length > 0) {
+          const cleaned = data.cards
+            .filter(
+              (c: { question?: string; answer?: string }) =>
+                c?.question?.trim() && c?.answer?.trim()
+            )
+            .slice(0, maxCards)
+            .map((c: { tag?: string; question: string; hint?: string; answer: string; formula?: string }) => ({
+              tag: c.tag?.trim() || note.subjectCode || 'CONCEPT',
+              question: c.question.trim(),
+              hint: c.hint?.trim() || `From ${note.title}`,
+              answer: c.answer.trim(),
+              formula: c.formula?.trim() || undefined,
+            }));
+          if (cleaned.length > 0) {
+            return { ok: true, cards: cleaned, sourceMode: 'edge_function' };
+          }
+        }
+      } catch {
+        // Fall through cleanly to explicit local document-grounded fallback
+      }
     }
 
     const cards = ctx.concepts.slice(0, maxCards).map(c => ({
@@ -519,18 +555,18 @@ export const aiStudyService = {
       };
     }
 
-    return { ok: true, cards };
+    return { ok: true, cards, sourceMode: 'local_fallback' };
   },
 
   async answerQuestionFromNote(
     note: Note,
     prompt: string,
-    liveConfig?: { endpoint: string; apiKey: string; model: string }
+    history: Array<{ role: 'user' | 'assistant'; content: string }> = []
   ): Promise<{
     text: string;
     formula?: string;
     citation: string;
-    mode: 'edge_function' | 'live_api' | 'document_grounded';
+    mode: 'edge_function' | 'document_grounded';
   }> {
     const ctx = await extractNoteSourceContext(note);
     if (!ctx.ok) {
@@ -541,7 +577,7 @@ export const aiStudyService = {
       };
     }
 
-    // 1. Try secure Supabase Edge Function first
+    // 1. Built-in NoteNest AI via secure Supabase Edge Function (multi-turn conversation)
     if (isSupabaseConfigured) {
       try {
         const { data, error } = await supabase.functions.invoke('ai-study-copilot', {
@@ -551,59 +587,23 @@ export const aiStudyService = {
             subjectName: note.subjectName,
             sourceText: ctx.text.slice(0, 14000),
             prompt,
+            history: history.slice(-6),
           },
         });
         if (!error && typeof data?.answer === 'string' && data.answer.trim()) {
           return {
             text: data.answer.trim(),
             formula: typeof data.formula === 'string' ? data.formula : undefined,
-            citation: `AI Copilot • ${note.subjectCode}`,
+            citation: `NoteNest AI • ${note.subjectCode}`,
             mode: 'edge_function',
           };
         }
       } catch {
-        // Fall through
+        // Fall through to explicitly labeled local document fallback
       }
     }
 
-    // 2. Optional user-configured OpenAI-compatible API
-    if (liveConfig?.endpoint && liveConfig?.apiKey) {
-      try {
-        const res = await fetch(liveConfig.endpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${liveConfig.apiKey}`,
-          },
-          body: JSON.stringify({
-            model: liveConfig.model || 'gpt-4o-mini',
-            messages: [
-              {
-                role: 'system',
-                content: `Answer strictly using ONLY the provided study note. If the answer is not in the note, say so clearly.\n\nTitle: ${note.title}\n\n${ctx.text.slice(0, 12000)}`,
-              },
-              { role: 'user', content: prompt },
-            ],
-            max_tokens: 320,
-          }),
-        });
-        if (res.ok) {
-          const json = await res.json();
-          const reply = json?.choices?.[0]?.message?.content;
-          if (reply) {
-            return {
-              text: String(reply).trim(),
-              citation: `Live API • ${note.subjectCode}`,
-              mode: 'live_api',
-            };
-          }
-        }
-      } catch {
-        // Fall through
-      }
-    }
-
-    // 3. Document-grounded retrieval strictly from the selected note's sentences/concepts
+    // 2. Explicit local document-grounded fallback strictly from the selected note
     const qTokens = tokenize(prompt);
     const scoredConcepts = ctx.concepts
       .map(c => {
@@ -622,12 +622,11 @@ export const aiStudyService = {
       return {
         text: `From "${note.title}":\n${summary}`,
         formula: relevant[0].concept.formula,
-        citation: `Source Grounded • ${note.subjectCode}`,
+        citation: `Local Fallback • ${note.subjectCode}`,
         mode: 'document_grounded',
       };
     }
 
-    // If prompt asks for a general summary, return top extracted concepts from THIS note
     if (/summar|overview|key|main|point|topic|exam|tip/i.test(prompt)) {
       const top = ctx.concepts.slice(0, 4).map(c => `• ${c.sentence}.`).join('\n');
       return {
@@ -635,7 +634,7 @@ export const aiStudyService = {
           ? `Key points from "${note.title}":\n${top}`
           : `From "${note.title}": ${ctx.text.slice(0, 320)}`,
         formula: ctx.formulas[0],
-        citation: `Source Grounded • ${note.subjectCode}`,
+        citation: `Local Fallback • ${note.subjectCode}`,
         mode: 'document_grounded',
       };
     }
@@ -645,7 +644,7 @@ export const aiStudyService = {
         .slice(0, 4)
         .map(c => c.term)
         .join(', ') || note.title}.`,
-      citation: `Source Grounded • ${note.subjectCode}`,
+      citation: `Local Fallback • ${note.subjectCode}`,
       mode: 'document_grounded',
     };
   },

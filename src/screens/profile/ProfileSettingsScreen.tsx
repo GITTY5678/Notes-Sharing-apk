@@ -57,12 +57,6 @@ export const ProfileSettingsScreen: React.FC = () => {
   // Notification Preferences modal
   const [showNotifModal, setShowNotifModal] = useState(false);
 
-  // AI API Config modal
-  const [showAiConfigModal, setShowAiConfigModal] = useState(false);
-  const [apiEndpoint, setApiEndpoint] = useState(preferences.aiApiEndpoint);
-  const [apiKey, setApiKey] = useState(preferences.aiApiKey);
-  const [apiModel, setApiModel] = useState(preferences.aiModel);
-
   const loadStats = useCallback(async () => {
     if (!user) return;
     const [st, storage] = await Promise.all([
@@ -100,19 +94,6 @@ export const ProfileSettingsScreen: React.FC = () => {
     } catch (e: unknown) {
       setPassErr(e instanceof Error ? e.message : 'Unable to update password.');
     }
-  };
-
-  const handleSaveAiConfig = async () => {
-    await updatePreference('aiApiEndpoint', apiEndpoint.trim());
-    await updatePreference('aiApiKey', apiKey.trim());
-    await updatePreference('aiModel', apiModel.trim() || 'gpt-4o-mini');
-    setShowAiConfigModal(false);
-    Alert.alert(
-      'AI Configuration Saved',
-      apiEndpoint.trim() && apiKey.trim()
-        ? 'Live AI API credentials stored securely on this device.'
-        : 'Using local offline Study Engine mode.'
-    );
   };
 
   const handleLogout = async () => {
@@ -236,6 +217,13 @@ export const ProfileSettingsScreen: React.FC = () => {
           />
           <View style={[styles.sep, { backgroundColor: theme.colors.borderSubtle }]} />
           <MenuRow
+            icon="share"
+            title="Shared Notes"
+            subtitle="History of notes you sent & received"
+            onPress={() => navigation.navigate('SharedNotes')}
+          />
+          <View style={[styles.sep, { backgroundColor: theme.colors.borderSubtle }]} />
+          <MenuRow
             icon="lock"
             title="Password & Security"
             subtitle="Change local account password"
@@ -278,22 +266,6 @@ export const ProfileSettingsScreen: React.FC = () => {
             title="Notification Preferences"
             subtitle={preferences.pushNotifications ? 'Alerts enabled' : 'Alerts muted'}
             onPress={() => setShowNotifModal(true)}
-          />
-          <View style={[styles.sep, { backgroundColor: theme.colors.borderSubtle }]} />
-          <MenuRow
-            icon="sparkles"
-            title="AI Study Copilot API"
-            subtitle={
-              preferences.aiApiKey
-                ? `Connected (${preferences.aiModel})`
-                : 'Local Study Engine (Configure optional API)'
-            }
-            onPress={() => {
-              setApiEndpoint(preferences.aiApiEndpoint);
-              setApiKey(preferences.aiApiKey);
-              setApiModel(preferences.aiModel);
-              setShowAiConfigModal(true);
-            }}
           />
           <View style={[styles.sep, { backgroundColor: theme.colors.borderSubtle }]} />
           <MenuRow
@@ -409,55 +381,6 @@ export const ProfileSettingsScreen: React.FC = () => {
               onPress={() => setShowNotifModal(false)}
               style={{ marginTop: 12 }}
             />
-          </Pressable>
-        </Pressable>
-      </Modal>
-
-      {/* AI API Config Modal */}
-      <Modal
-        visible={showAiConfigModal}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowAiConfigModal(false)}>
-        <Pressable
-          style={[styles.modalOverlay, { backgroundColor: theme.colors.overlay }]}
-          onPress={() => setShowAiConfigModal(false)}>
-          <Pressable
-            style={[
-              styles.modalBox,
-              { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
-            ]}
-            onPress={() => {}}>
-            <Text style={[styles.modalTitle, { color: theme.colors.text }]}>
-              AI Study Copilot API
-            </Text>
-            <Text style={{ color: theme.colors.textSecondary, fontSize: 12, marginBottom: 12 }}>
-              Leave blank to use the built-in Local Study Engine. Enter an OpenAI-compatible
-              endpoint and API key (stored encrypted in Android Keystore) for live AI responses.
-            </Text>
-            <TextField
-              label="Chat Completions Endpoint"
-              value={apiEndpoint}
-              onChangeText={setApiEndpoint}
-              autoCapitalize="none"
-              placeholder="https://api.openai.com/v1/chat/completions"
-            />
-            <TextField
-              label="API Key (Stored Encrypted)"
-              value={apiKey}
-              onChangeText={setApiKey}
-              secureTextEntry
-              autoCapitalize="none"
-              placeholder="sk-..."
-            />
-            <TextField
-              label="Model Name"
-              value={apiModel}
-              onChangeText={setApiModel}
-              autoCapitalize="none"
-              placeholder="gpt-4o-mini"
-            />
-            <PrimaryButton title="Save Configuration" onPress={handleSaveAiConfig} />
           </Pressable>
         </Pressable>
       </Modal>

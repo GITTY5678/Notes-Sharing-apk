@@ -8,6 +8,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -30,7 +31,7 @@ import { NoteNestNative } from '../../native/NoteNestNative';
 import { RootStackParamList } from '../../navigation/types';
 import { shareService } from '../../services/shareService';
 import { Radius, Spacing } from '../../theme/tokens';
-import { Note } from '../../types/models';
+import { Note, SharedUserSummary } from '../../types/models';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'NoteDetails'>;
 
@@ -55,6 +56,14 @@ export const NoteDetailsScreen: React.FC<Props> = ({ route, navigation }) => {
   // Rating modal
   const [showRateModal, setShowRateModal] = useState(false);
   const [selectedStars, setSelectedStars] = useState(5);
+
+  // Share to user modal
+  const [showShareModal, setShowShareModal] = useState(false);
+  const [userSearchQuery, setUserSearchQuery] = useState('');
+  const [matchingUsers, setMatchingUsers] = useState<SharedUserSummary[]>([]);
+  const [searchingUsers, setSearchingUsers] = useState(false);
+  const [sendingToUserId, setSendingToUserId] = useState<string | null>(null);
+  const [sentUserIds, setSentUserIds] = useState<string[]>([]);
 
   const loadNote = useCallback(async () => {
     setLoadError(null);
@@ -170,8 +179,56 @@ export const NoteDetailsScreen: React.FC<Props> = ({ route, navigation }) => {
     setIsFollowingAuthor(next);
   };
 
-  const handleShareNote = async () => {
+  const handleShareNote = () => {
     if (!note) return;
+    setUserSearchQuery('');
+    setShowShareModal(true);
+  };
+
+  useEffect(() => {
+    if (!showShareModal || !user) return;
+    let cancelled = false;
+    setSearchingUsers(true);
+    const timer = setTimeout(async () => {
+      try {
+        const list = await Repository.searchUsersForShare(userSearchQuery, user.id);
+        if (!cancelled) setMatchingUsers(list);
+      } catch {
+        if (!cancelled) setMatchingUsers([]);
+      } finally {
+        if (!cancelled) setSearchingUsers(false);
+      }
+    }, 220);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [showShareModal, userSearchQuery, user]);
+
+  const handleSendToUser = async (recipient: SharedUserSummary) => {
+    if (!note || !user) return;
+    setSendingToUserId(recipient.id);
+    try {
+      await Repository.shareNoteDirectly(note.id, recipient.id);
+      setSentUserIds(prev => (prev.includes(recipient.id) ? prev : [...prev, recipient.id]));
+      bumpDataVersion();
+      Alert.alert(
+        'Note Sent!',
+        `"${note.title}" has been sent to ${recipient.fullName}. They will receive a notification.`
+      );
+    } catch (e: unknown) {
+      Alert.alert(
+        'Share Failed',
+        e instanceof Error ? e.message : 'Unable to send note to this user.'
+      );
+    } finally {
+      setSendingToUserId(null);
+    }
+  };
+
+  const handleShareExternalLink = async () => {
+    if (!note) return;
+    setShowShareModal(false);
     try {
       const res = await shareService.shareNote(note);
       if (res.blockedReason) {
@@ -680,6 +737,138 @@ export const NoteDetailsScreen: React.FC<Props> = ({ route, navigation }) => {
         </SafeAreaView>
       </Modal>
 
+      {/* Share to User Modal */}
+      <Modal
+        visible={showShareModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowShareModal(false)}>
+        <Pressable
+          style={[styles.modalOverlay, { backgroundColor: theme.colors.overlay }]}
+          onPress={() => setShowShareModal(false)}>
+          <Pressable
+            style={[
+              styles.modalBox,
+              { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+            ]}
+            onPress={() => {}}>
+            <View style={styles.shareModalHeader}>
+              <Text style={[styles.modalTitle, { color: theme.colors.text, textAlign: 'left' }]}>
+                Share Note
+              </Text>
+              <TouchableOpacity onPress={() => setShowShareModal(false)}>
+                <Icon name="x" size={20} color={theme.colors.textMuted} />
+              </TouchableOpacity>
+            </View>
+
+            <View
+              style={[
+                styles.shareSearchBox,
+                { backgroundColor: theme.colors.inputBg, borderColor: theme.colors.border },
+              ]}>
+              <Icon name="search" size={16} color={theme.colors.primary} />
+              <TextInput
+                value={userSearchQuery}
+                onChangeText={setUserSearchQuery}
+                placeholder="Search user by name..."
+                placeholderTextColor={theme.colors.textMuted}
+                style={{ flex: 1, color: theme.colors.text, fontSize: 14, paddingVertical: 8 }}
+              />
+              {userSearchQuery.length > 0 && (
+                <TouchableOpacity onPress={() => setUserSearchQuery('')}>
+                  <Icon name="x" size={16} color={theme.colors.textMuted} />
+                </TouchableOpacity>
+              )}
+            </View>
+
+            <ScrollView style={{ maxHeight: 240 }} showsVerticalScrollIndicator={false}>
+              {searchingUsers ? (
+                <View style={{ paddingVertical: 20, alignItems: 'center' }}>
+                  <ActivityIndicator size="small" color={theme.colors.primary} />
+                </View>
+              ) : matchingUsers.length === 0 ? (
+                <Text
+                  style={{
+                    color: theme.colors.textMuted,
+                    fontSize: 13,
+                    textAlign: 'center',
+                    paddingVertical: 18,
+                  }}>
+                  No users found matching "{userSearchQuery}"
+                </Text>
+              ) : (
+                matchingUsers.map(person => {
+                  const alreadySent = sentUserIds.includes(person.id);
+                  const isSending = sendingToUserId === person.id;
+                  return (
+                    <View
+                      key={person.id}
+                      style={[styles.shareUserRow, { borderBottomColor: theme.colors.borderSubtle }]}>
+                      <Avatar
+                        uri={person.avatarUri}
+                        initials={person.avatarInitials}
+                        color={person.avatarColor}
+                        size={36}
+                      />
+                      <View style={{ flex: 1 }}>
+                        <Text
+                          style={{ color: theme.colors.text, fontSize: 14, fontWeight: '700' }}
+                          numberOfLines={1}>
+                          {person.fullName}
+                        </Text>
+                        <Text
+                          style={{ color: theme.colors.textMuted, fontSize: 11 }}
+                          numberOfLines={1}>
+                          {person.department || person.university || person.handle}
+                        </Text>
+                      </View>
+                      <TouchableOpacity
+                        disabled={alreadySent || isSending}
+                        onPress={() => handleSendToUser(person)}
+                        style={[
+                          styles.sendUserBtn,
+                          {
+                            backgroundColor: alreadySent
+                              ? theme.colors.successSoft
+                              : theme.colors.primary,
+                          },
+                        ]}>
+                        {isSending ? (
+                          <ActivityIndicator size="small" color={theme.colors.onPrimary} />
+                        ) : (
+                          <Text
+                            style={{
+                              color: alreadySent
+                                ? theme.colors.success
+                                : theme.colors.onPrimary,
+                              fontSize: 12,
+                              fontWeight: '700',
+                            }}>
+                            {alreadySent ? 'Sent ✓' : 'Send'}
+                          </Text>
+                        )}
+                      </TouchableOpacity>
+                    </View>
+                  );
+                })
+              )}
+            </ScrollView>
+
+            <TouchableOpacity
+              onPress={handleShareExternalLink}
+              style={[
+                styles.externalShareBtn,
+                { backgroundColor: theme.colors.primarySoft },
+              ]}>
+              <Icon name="share" size={15} color={theme.colors.primary} />
+              <Text style={{ color: theme.colors.primary, fontSize: 13, fontWeight: '700' }}>
+                Share via External Link (WhatsApp, Teams...)
+              </Text>
+            </TouchableOpacity>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
       {/* Rating Modal */}
       <Modal
         visible={showRateModal}
@@ -822,6 +1011,43 @@ const styles = StyleSheet.create({
   modalOverlay: { flex: 1, justifyContent: 'center', padding: Spacing.xl },
   modalBox: { borderRadius: Radius.xl, borderWidth: 1, padding: Spacing.xl, gap: 14 },
   modalTitle: { fontSize: 18, fontWeight: '800', textAlign: 'center' },
+  shareModalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  shareSearchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderRadius: Radius.pill,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    minHeight: 42,
+  },
+  shareUserRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+  },
+  sendUserBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: Radius.pill,
+    minWidth: 64,
+    alignItems: 'center',
+  },
+  externalShareBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 11,
+    borderRadius: Radius.pill,
+    marginTop: 4,
+  },
   starsRow: { flexDirection: 'row', justifyContent: 'center', gap: 10, paddingVertical: 8 },
   fullScreenWrap: { flex: 1 },
   fullScreenHeader: {

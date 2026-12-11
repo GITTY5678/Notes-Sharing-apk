@@ -62,6 +62,7 @@ interface NativeBridgeSpec {
   readFileAsBase64(filePath: string): Promise<string>;
   downloadUrlToFile(url: string, noteId: string, fileName: string): Promise<OfflineSaveResult>;
   extractPdfText(filePath: string): Promise<ExtractedPdfText>;
+  extractDocumentText(filePath: string, mimeType: string): Promise<ExtractedPdfText>;
 }
 
 const rawNative = NativeModules.NoteNestNative as NativeBridgeSpec | undefined;
@@ -115,6 +116,9 @@ const fallbackBridge: NativeBridgeSpec = {
     return { localPath: `/mock/${noteId}.pdf`, uri: url, fileSize: 120400 };
   },
   async extractPdfText() {
+    return { text: '', pageCount: 0, isScanned: true };
+  },
+  async extractDocumentText() {
     return { text: '', pageCount: 0, isScanned: true };
   },
 };
